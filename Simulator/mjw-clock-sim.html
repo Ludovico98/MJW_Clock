@@ -1,0 +1,1353 @@
+<title>MJW Clock Simulator</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+<style>
+/* Layout: instrument bench. Dial and readouts on the left, the clock9.py line being executed on the right; watch values, console and the day's timeline underneath. */
+:root {
+  --bg: #E8EDEC;
+  --panel: #F6F9F8;
+  --code-bg: #FBFCFC;
+  --ink: #142120;
+  --muted: #566664;
+  --line: #C6D0CE;
+  --dial: #FDFEFD;
+  --accent: #0B5F6E;
+  --accent-soft: #D2E7EA;
+  --on-accent: #F4FAFA;
+  --motor: #B5660A;
+  --motor-soft: #F6E4C6;
+  --caller: #FAF0DF;
+  --bug: #B2342A;
+  --bug-soft: #F6DBD7;
+  --ok: #2C7743;
+  --ok-soft: #D9EDDF;
+  --font-display: "Archivo", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1313; --panel: #141C1C; --code-bg: #101717; --ink: #DCE6E4; --muted: #8E9F9C;
+    --line: #2B3837; --dial: #111919; --accent: #5DB9C7; --accent-soft: #15343A; --on-accent: #06191C;
+    --motor: #E8A440; --motor-soft: #3B2A10; --caller: #231B0E; --bug: #F07A6B; --bug-soft: #3E1D19; --ok: #6CC78A; --ok-soft: #163222;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D1313; --panel: #141C1C; --code-bg: #101717; --ink: #DCE6E4; --muted: #8E9F9C;
+  --line: #2B3837; --dial: #111919; --accent: #5DB9C7; --accent-soft: #15343A; --on-accent: #06191C;
+  --motor: #E8A440; --motor-soft: #3B2A10; --caller: #231B0E; --bug: #F07A6B; --bug-soft: #3E1D19; --ok: #6CC78A; --ok-soft: #163222;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 14px; line-height: 1.5; }
+.wrap {
+  max-width: 1260px; margin: 0 auto;
+  padding-block: 22px 44px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 18px;
+}
+code { font-family: var(--font-mono); font-size: 0.92em; }
+header { display: flex; flex-direction: column; gap: 4px; }
+h1 { font-family: var(--font-display); font-stretch: 72%; font-weight: 800; font-size: clamp(28px, 4.2vw, 40px); line-height: 1.05; letter-spacing: -0.005em; margin: 0; text-wrap: balance; }
+header p { margin: 0; color: var(--muted); max-width: 78ch; }
+h2 { font-family: var(--font-display); font-stretch: 80%; font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: 0.09em; margin: 0; color: var(--muted); }
+.label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
+
+/* controls */
+.controls { display: flex; flex-wrap: wrap; gap: 14px 26px; align-items: flex-end; }
+.group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip, .btn {
+  appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+  font: 500 13px/1.2 var(--font-body); padding: 7px 12px; border-radius: 6px; cursor: pointer;
+}
+.chip:hover, .btn:hover { border-color: var(--muted); }
+.chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; min-width: 74px; }
+button:focus-visible, input:focus-visible, summary:focus-visible, .code:focus-visible, .console:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.custom { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: flex-end; }
+.custom label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.custom input { font: 500 14px var(--font-mono); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); }
+.blurb { margin: 0; padding: 10px 14px; border-left: 3px solid var(--accent); background: var(--panel); border-radius: 0 6px 6px 0; }
+
+/* bench */
+.bench { display: grid; grid-template-columns: minmax(0, 430px) minmax(0, 1fr); gap: 22px; align-items: start; }
+.dial-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.dial-wrap { width: 100%; max-width: 430px; aspect-ratio: 1; margin: 0 auto; }
+.dial-wrap svg { width: 100%; height: 100%; display: block; }
+#dial .face { fill: var(--dial); stroke: var(--line); stroke-width: 1.5; }
+#dial .tick { stroke: var(--ink); stroke-width: 1; opacity: 0.45; }
+#dial .tick.major { stroke-width: 3; opacity: 0.9; }
+#dial .num { fill: var(--ink); font-family: var(--font-display); font-stretch: 75%; font-weight: 600; font-size: 26px; }
+#dial .track { fill: none; stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 4; }
+#dial .zone { fill: none; stroke: var(--motor); opacity: 0.35; }
+#dial .zone.on { opacity: 1; }
+#dial .zone.zmin { stroke-width: 7; }
+#dial .zone.zhr { stroke-width: 8; }
+#dial .ghost { stroke: var(--accent); stroke-linecap: round; opacity: 0.75; }
+#dial .ghost.gh { stroke-width: 3; }
+#dial .ghost.gm { stroke-width: 2; }
+#dial .hand { fill: var(--ink); stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }
+#dial .hand.moving { fill: var(--motor); stroke: var(--motor); }
+#dial .hand.off { fill: var(--dial); stroke: var(--ink); stroke-dasharray: 4 3; }
+#dial .hand.dead { fill: var(--dial); stroke: var(--bug); stroke-dasharray: 4 3; }
+#dial .cap { fill: var(--ink); }
+#dial .pin { fill: var(--dial); }
+#dial .mode { fill: var(--muted); font-family: var(--font-mono); font-size: 13px; font-weight: 600; letter-spacing: 2px; }
+#dial .mode.running { fill: var(--accent); }
+#dial .mode.stuck { fill: var(--bug); }
+#dial .modesub { fill: var(--muted); font-family: var(--font-body); font-size: 11px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { display: inline-block; width: 18px; height: 4px; border-radius: 2px; }
+.readouts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.readouts > div { padding: 10px 8px 10px 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.readouts > div + div { padding-left: 12px; border-left: 1px solid var(--line); }
+.big { font-family: var(--font-display); font-stretch: 78%; font-weight: 700; font-size: clamp(22px, 3vw, 30px); line-height: 1.1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sub { font-size: 12px; color: var(--muted); }
+.big.bad { color: var(--bug); }
+.big.good { color: var(--ok); }
+.motors { display: flex; flex-direction: column; gap: 6px; }
+.motor { display: grid; grid-template-columns: 104px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 13px; }
+.motor .name { font-weight: 600; }
+.motor .ena { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--line); }
+.dot.moving { background: var(--motor); box-shadow: 0 0 0 3px var(--motor-soft); }
+.dot.hold { background: var(--accent); }
+.dot.off { background: transparent; border: 1.5px solid var(--muted); }
+.dot.dead { background: var(--bug); box-shadow: 0 0 0 3px var(--bug-soft); }
+.state.dead { color: var(--bug); }
+.slips { display: flex; flex-direction: column; gap: 6px; }
+.slips .row { display: flex; flex-wrap: wrap; gap: 6px; }
+.slips p { margin: 0; font-size: 12px; color: var(--muted); }
+
+/* code column */
+.code-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.now { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.now p { margin: 0; min-height: 3em; }
+.stackline { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.stackline b { color: var(--ink); font-weight: 600; }
+.prog { flex: 1 1 140px; height: 5px; background: var(--line); border-radius: 3px; overflow: hidden; min-width: 100px; }
+.prog i { display: block; height: 100%; width: 0; background: var(--motor); }
+.code {
+  position: relative; height: 440px; overflow: auto; background: var(--code-bg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 6px 0;
+  font-family: var(--font-mono); font-size: 12.5px; line-height: 1.6;
+}
+.ln { display: grid; grid-template-columns: 3.4em 1.6em max-content; padding-right: 16px; min-width: max-content; }
+.ln .no { color: var(--muted); text-align: right; padding-right: 0.5em; user-select: none; opacity: 0.8; }
+.ln .mk { text-align: center; font-weight: 700; user-select: none; }
+.ln .tx { white-space: pre; }
+.ln.bug .mk { color: var(--bug); }
+.ln.note .mk { color: var(--motor); }
+.ln.sim .mk { color: var(--accent); }
+.ln.fix .mk { color: var(--ok); }
+.ln.fix .tx { color: var(--ok); }
+.ln.fold { color: var(--muted); font-style: italic; font-family: var(--font-body); font-size: 12px; }
+.ln.fold .tx { white-space: normal; padding: 2px 0; }
+.ln.caller { background: var(--caller); }
+.ln.active { background: var(--motor-soft); }
+.ln.active .no { color: var(--motor); opacity: 1; font-weight: 600; }
+.ln.stuck { background: var(--bug-soft); }
+.ln.stuck .no { color: var(--bug); opacity: 1; font-weight: 600; }
+.ln.flash { background: var(--accent-soft); }
+.ln.flash .no { color: var(--accent); opacity: 1; font-weight: 600; }
+.code .k { color: var(--accent); font-weight: 600; }
+.code .s { color: var(--ok); }
+.code .c { color: var(--muted); font-style: italic; }
+.ln.fix .k, .ln.fix .s { color: inherit; }
+.problems { display: flex; flex-direction: column; gap: 6px; }
+.problems ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.problems button {
+  appearance: none; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer;
+  display: grid; grid-template-columns: 4.2em minmax(0, 1fr); gap: 8px; width: 100%; padding: 4px 6px; border-radius: 5px; font: 13px/1.45 var(--font-body);
+}
+.problems button:hover { background: var(--panel); }
+.problems .tag { font-family: var(--font-mono); font-size: 12px; font-weight: 600; }
+.problems .bug .tag { color: var(--bug); }
+.problems .note .tag { color: var(--motor); }
+.problems .sim .tag { color: var(--accent); }
+.problems .fix .tag { color: var(--ok); }
+
+/* lower */
+.lower { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 22px; align-items: start; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.watch { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 14px; margin: 0; font-size: 13px; }
+.watch dt { font-family: var(--font-mono); color: var(--muted); }
+.watch dd { margin: 0 0 0 -4px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; border-radius: 3px; padding: 0 4px; }
+.watch dd.chg { animation: chg 1.2s ease-out; }
+@keyframes chg { from { background: var(--motor-soft); } to { background: transparent; } }
+.console { height: 300px; overflow: auto; font-size: 12.5px; display: flex; flex-direction: column; gap: 1px; }
+.entry { display: grid; grid-template-columns: 6.4em minmax(0, 1fr); gap: 10px; padding: 1px 0; }
+.entry .t { font-family: var(--font-mono); color: var(--muted); font-size: 11.5px; padding-top: 1px; font-variant-numeric: tabular-nums; }
+.entry.print .x { font-family: var(--font-mono); font-weight: 500; }
+.entry.note .x { color: var(--muted); }
+.entry.mode .x { font-weight: 600; }
+.entry.warn .x { color: var(--bug); font-weight: 500; }
+.entry.sep .x { color: var(--muted); font-style: italic; }
+.console-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.console-head span { font-size: 12px; color: var(--muted); }
+
+/* timeline */
+.tl-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: baseline; }
+.tl-head span { font-size: 12px; color: var(--muted); }
+.tl { position: relative; height: 80px; margin: 0 4px; }
+.tl .intended { position: absolute; top: 18px; height: 10px; border: 1.5px solid var(--muted); border-bottom: 0; border-radius: 2px 2px 0 0; }
+.tl .intended span { position: absolute; top: -17px; left: 4px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.tl .bar { position: absolute; top: 32px; left: 0; right: 0; height: 20px; background: var(--bg); border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+.tl .seg { position: absolute; top: 0; bottom: 0; }
+.seg.running { background: var(--accent); }
+.seg.startup, .seg.homing { background: var(--motor); }
+.seg.idle { background: var(--accent-soft); }
+.seg.parked { background: repeating-linear-gradient(135deg, var(--line) 0 3px, transparent 3px 7px); }
+.seg.stuck { background: var(--bug); }
+.tl .mark { position: absolute; top: 28px; width: 2px; height: 28px; margin-left: -1px; }
+.mark.down, .mark.up { background: var(--motor); }
+.mark.bug, .mark.slip { background: var(--bug); }
+.tl .cursor { position: absolute; top: 24px; height: 36px; width: 2px; margin-left: -1px; background: var(--ink); }
+.tl .hours { position: absolute; top: 60px; left: 0; right: 0; height: 18px; }
+.tl .hours span { position: absolute; transform: translateX(-50%); font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
+.tl .hours span.first { transform: none; }
+.tl .hours span.last { transform: translateX(-100%); }
+.tl-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--muted); }
+.tl-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.tl-legend i { display: inline-block; width: 16px; height: 10px; border-radius: 2px; }
+.tl-legend i.tick { width: 2px; height: 12px; }
+
+details.assume { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+details.assume summary { cursor: pointer; font-weight: 600; }
+details.assume ul { margin: 10px 0 2px; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; max-width: 90ch; }
+.foot { font-size: 12px; color: var(--muted); margin: 0; }
+
+@media (max-width: 900px) {
+  .bench, .lower { grid-template-columns: minmax(0, 1fr); }
+  .code { height: 360px; }
+}
+@media (max-width: 480px) {
+  .readouts { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .readouts > div:nth-child(3) { grid-column: 1 / -1; border-left: 0; padding-left: 0; border-top: 1px solid var(--line); }
+  .motor { grid-template-columns: 92px minmax(0, 1fr); }
+  .motor .ena { grid-column: 2; }
+  .entry { grid-template-columns: 5.6em minmax(0, 1fr); gap: 6px; }
+  .tl .hours span.minor { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .watch dd.chg { animation: none; }
+}
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>MJW Clock Simulator</h1>
+    <p>Runs the logic of <code>Functioning scripts/clock9.py</code> against a simulated Pi clock: the same loops, step counts, delays, switch callbacks and bugs. The hands move only when the code sends steps.</p>
+  </header>
+
+  <section class="controls" aria-label="Simulation controls">
+    <div class="group">
+      <span class="label" id="lblScen">Scenario</span>
+      <div class="chips" id="scenChips" role="group" aria-labelledby="lblScen"></div>
+    </div>
+    <div class="group">
+      <span class="label" id="lblVer">Code</span>
+      <div class="chips" id="verChips" role="group" aria-labelledby="lblVer">
+        <button class="chip" type="button" data-ver="orig" aria-pressed="true">As deployed</button>
+        <button class="chip" type="button" data-ver="fixed" aria-pressed="false">With fixes</button>
+      </div>
+    </div>
+    <div class="group">
+      <span class="label" id="lblSpeed">Speed (sim seconds per real second)</span>
+      <div class="chips" id="speedChips" role="group" aria-labelledby="lblSpeed"></div>
+    </div>
+    <div class="group">
+      <span class="label">Playback</span>
+      <div class="chips">
+        <button class="btn primary" type="button" id="playBtn">Pause</button>
+        <button class="btn" type="button" id="nextBtn">Next event</button>
+        <button class="btn" type="button" id="restartBtn">Restart</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="custom" id="customRow" hidden>
+    <label for="piTime">Pi time when clock9.py starts
+      <input type="time" id="piTime" step="1" value="08:30:00">
+    </label>
+    <label for="handsTime">Hands showing (12-hour)
+      <input type="time" id="handsTime" value="03:10">
+    </label>
+  </div>
+
+  <p class="blurb" id="blurb"></p>
+
+  <main class="bench">
+    <section class="dial-col" aria-label="Clock face">
+      <div class="dial-wrap">
+        <svg id="dial" viewBox="0 0 400 400" role="img" aria-label="Simulated clock face"></svg>
+      </div>
+      <div class="legend">
+        <span><i class="sw" style="background:var(--ink)"></i>Hands (moved by motor steps)</span>
+        <span><i class="sw" style="background:var(--accent)"></i>Pi system time</span>
+        <span><i class="sw" style="background:var(--motor)"></i>Switch mark (reads LOW)</span>
+      </div>
+      <div class="readouts">
+        <div><span class="label">Pi clock</span><span class="big" id="rPi">--:--:--</span><span class="sub" id="rPiSub">day 1</span></div>
+        <div><span class="label">Clock face</span><span class="big" id="rFace">--:--</span><span class="sub">read from the hands</span></div>
+        <div><span class="label">Face vs Pi</span><span class="big" id="rDiff">–</span><span class="sub" id="rDiffSub"></span></div>
+      </div>
+      <div class="motors">
+        <div class="motor"><span class="name">Minute motor</span><span class="state" id="mMin"></span><span class="ena" id="eMin"></span></div>
+        <div class="motor"><span class="name">Hour motor</span><span class="state" id="mHr"></span><span class="ena" id="eHr"></span></div>
+      </div>
+      <div class="slips">
+        <div class="row">
+          <button class="btn" type="button" id="slipMin">Slip minute disc off its mark</button>
+          <button class="btn" type="button" id="slipHr">Slip hour disc off its mark</button>
+        </div>
+        <p>Moves an unpowered disc back until its switch opens, as vibration or the weight of a hand might. A powered motor holds its disc, so nothing moves while the motor is on.</p>
+      </div>
+    </section>
+
+    <section class="code-col" aria-label="Code being executed">
+      <div class="now">
+        <h2>Now</h2>
+        <p id="nowText"></p>
+        <div class="stackline"><span id="stackText"></span><span class="prog" aria-hidden="true"><i id="progFill"></i></span><span id="progText"></span></div>
+      </div>
+      <div class="code" id="codeBox" tabindex="0" aria-label="clock9.py source with the executing line highlighted"></div>
+      <div class="problems">
+        <h2 id="probTitle">Marked lines</h2>
+        <ul id="probList"></ul>
+      </div>
+    </section>
+  </main>
+
+  <section class="lower">
+    <div class="panel">
+      <h2>Variables</h2>
+      <dl class="watch" id="watch"></dl>
+    </div>
+    <div class="panel">
+      <div class="console-head"><h2>Console</h2><span>print() output in monospace, explanations in grey</span></div>
+      <div class="console" id="console" tabindex="0" aria-label="Console output"></div>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="Day timeline">
+    <div class="tl-head"><h2>Day timeline</h2><span id="tlDay">Day 1</span></div>
+    <div class="tl" id="tl">
+      <div class="intended" id="tlIntended"><span>intended run window 12:00–23:45</span></div>
+      <div class="bar" id="tlBar"></div>
+      <div id="tlMarks"></div>
+      <div class="cursor" id="tlCursor"></div>
+      <div class="hours" id="tlHours"></div>
+    </div>
+    <div class="tl-legend">
+      <span><i style="background:var(--accent)"></i>Running</span>
+      <span><i style="background:var(--motor)"></i>Startup / homing</span>
+      <span><i style="background:var(--accent-soft)"></i>Waiting after 23:45</span>
+      <span><i style="background:repeating-linear-gradient(135deg, var(--line) 0 3px, transparent 3px 7px)"></i>Parked</span>
+      <span><i style="background:var(--bug)"></i>Stuck</span>
+      <span><i class="tick" style="background:var(--motor)"></i>minRatio changed</span>
+      <span><i class="tick" style="background:var(--bug)"></i>Problem</span>
+    </div>
+  </section>
+
+  <details class="assume">
+    <summary>What the simulation assumes about the hardware</summary>
+    <ul>
+      <li>One pass of the running loop takes (1238 + 100) × 2 × 0.03537 s = 94.65 s. The sim assumes these constants keep perfect time. That gives about 47,087 steps per turn of the minute disc (one turn per hour) and 45,642 steps per turn of the hour disc (one turn per 12 hours).</li>
+      <li>The minute disc has one switch mark, at :00. The hour disc has twelve, one per hour, which is what <code>skiphour.py</code> and <code>hrCompare()</code> imply. The marks are 600 and 400 steps wide, the window sizes used in <code>clock_controller.py</code>.</li>
+      <li>Switches are clean: one falling edge when a disc reaches a mark, with no contact bounce.</li>
+      <li>Python overhead and <code>sleep()</code> overshoot are ignored. The busy-loop counter assumes about 20,000 loop passes per second.</li>
+      <li>None of these numbers have been measured on the clock. If the real ones differ, how far the clock drifts will differ, but which branches the code takes will not.</li>
+    </ul>
+  </details>
+  <p class="foot">Source: github.com/Ludovico98/MJW_Clock, commit 1f3f4fb. The sim runs in your browser and never touches the Pi.</p>
+</div>
+
+<script>
+/* ---------- Simulation core (no DOM) ---------- */
+var SIM = (function () {
+  'use strict';
+  const C = { delayMotor: 0.035370, delayFast: 0.001, hrBounce: 200000, minBounce: 36000, minRatio: 1238, hrRatio: 100, startHour: 12, endHour: 24, endMinute: 45 };
+  const DELTA_MIN = C.delayMotor * 0.00;               // line 40
+  const LOOP_T = (C.minRatio + C.hrRatio) * 2 * C.delayMotor;
+  const REV = { min: C.minRatio * 3600 / LOOP_T, hr: C.hrRatio * 43200 / LOOP_T };
+  const PERIOD = { min: REV.min, hr: REV.hr / 12 };
+  const WIDTH = { min: 600, hr: 400 };
+  const SPIN_RATE = 20000;
+  const SLIP = 20;
+  const N = {
+    min: { disc: 'minute disc', Disc: 'Minute disc', ena: 'enaMin', search: 'minSearch()' },
+    hr: { disc: 'hour disc', Disc: 'Hour disc', ena: 'enaHr', search: 'hrSearch()' },
+  };
+  let quiet = false;
+
+  const mod = (a, n) => ((a % n) + n) % n;
+  const pad = n => String(n).padStart(2, '0');
+  const num = n => Math.round(n).toLocaleString('en-GB');
+  const dur = n => { const s = n * 2 * C.delayFast; return s < 0.5 ? 'under 1 s' : '≈' + (s < 10 ? s.toFixed(1) : Math.round(s)) + ' s'; };
+  function low(S, m) { return mod(S.pos[m], PERIOD[m]) < WIDTH[m]; }
+  function stepsToEntry(S, m) {
+    const P = PERIOD[m];
+    const k = Math.floor(S.pos[m] / P) + 1;
+    return Math.ceil(k * P - 1e-9) - S.pos[m];
+  }
+  function clk(t) {
+    const d = Math.floor(t / 86400);
+    const s = t - d * 86400;
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s - h * 3600) / 60);
+    const sec = Math.floor(s - h * 3600 - m * 60);
+    return { d, h, m, s: sec };
+  }
+  function fmt(t) { const c = clk(t); return pad(c.h) + ':' + pad(c.m) + ':' + pad(c.s); }
+  function reading(S) {
+    const hf = mod(S.pos.hr, REV.hr) / REV.hr * 12;
+    const mf = mod(S.pos.min, REV.min) / REV.min * 60;
+    const h = mod(Math.round(hf - mf / 60), 12);
+    return { h12: h === 0 ? 12 : h, m: mf, faceMin: h * 60 + mf };
+  }
+  function faceText(S) { const r = reading(S); return r.h12 + ':' + pad(Math.floor(r.m)); }
+
+  function log(S, type, text) {
+    S.log.push({ id: ++S.logSeq, t: S.t, type, text });
+    if (type !== 'note' && type !== 'sep') S.evSeq++;
+    if (S.log.length > 900) S.log.splice(0, S.log.length - 900);
+  }
+  function setMode(S, mode) {
+    if (S.mode === mode) return;
+    S.segs[S.segs.length - 1].t1 = S.t;
+    S.mode = mode;
+    S.segs.push({ mode, t0: S.t, t1: S.t });
+    if (S.segs.length > 800) S.segs.shift();
+  }
+  function mark(S, kind) { S.marks.push({ t: S.t, kind }); if (S.marks.length > 800) S.marks.shift(); }
+  function flash(S, key) { if (!quiet && typeof performance !== 'undefined') S.flash = { key, until: performance.now() + 1400 }; }
+
+  /* ----- switch callbacks: lines 98-148 ----- */
+  function minCompare(S) {
+    const c = clk(S.t), m = c.m, s = c.s;
+    if (S.minCount < m) {
+      S.delayMotor -= DELTA_MIN;
+      log(S, 'print', 'speed up');
+      log(S, 'note', `minCount ${S.minCount} < minuteStamp ${m}. deltaMin is 0 (line 40), so delayMotor stays ${S.delayMotor.toFixed(6)}.`);
+      return;
+    }
+    let cond, expl = '';
+    if (S.fixed) cond = S.minCount > m && s > 30;
+    else { const x = m & s; cond = S.minCount > x && x > 30; expl = `Line 132 as Python reads it: ${S.minCount} > (${m} & ${s} = ${x}) > 30 → ${cond ? 'True' : 'False'}.`; }
+    if (cond) { S.delayMotor += DELTA_MIN; log(S, 'print', 'speed down'); }
+    if (expl) log(S, 'note', expl);
+  }
+  function hrCompare(S) {
+    const c = clk(S.t), h = c.h, m = c.m;
+    const v = S.hrCount + C.startHour;
+    if (v < h) {
+      const old = S.minRatio;
+      S.minRatio -= 1;
+      log(S, 'print', 'ratio down');
+      let t = `hrCount ${S.hrCount} + startHour 12 = ${v} < hourStamp ${h}, so minRatio ${old} → ${S.minRatio}. Each minute-hand pass is now shorter, so the hour hand speeds up slightly.`;
+      if (!S.flags.offByOne) { S.flags.offByOne = true; t += ' hrCount starts at −1 while the hour disc sits on the 12 mark, so the 1 o’clock mark makes it 0: it is always one behind hourStamp − 12.'; }
+      log(S, 'note', t);
+      mark(S, 'down');
+      return;
+    }
+    let cond, expl = '';
+    if (S.fixed) cond = v > h && m > 5;
+    else { const x = h & m; cond = v > x && x > 5; expl = `Line 146 as Python reads it: ${v} > (${h} & ${m} = ${x}) > 5 → ${cond ? 'True' : 'False'}.`; }
+    if (cond) {
+      const old = S.minRatio;
+      S.minRatio += 1;
+      log(S, 'print', 'ratio up');
+      expl += ` minRatio ${old} → ${S.minRatio}.`;
+      mark(S, 'up');
+    } else if (!expl) {
+      log(S, 'note', `hrCount ${S.hrCount} + 12 = ${v}, hourStamp ${h}: no change.`);
+    }
+    if (expl) log(S, 'note', expl.trim());
+  }
+  function edge(S, m) {
+    if (!S.detect) return;
+    const bounce = m === 'min' ? C.minBounce : C.hrBounce;
+    if ((S.t - S.lastEdge[m]) * 1000 < bounce) {
+      log(S, 'note', `${N[m].Disc} switch edge ignored: inside bouncetime (${bounce / 1000} s).`);
+      return;
+    }
+    S.lastEdge[m] = S.t;
+    if (m === 'min') {
+      flash(S, 'minCb');
+      log(S, 'print', 'mindetect');
+      if (S.running) { S.minCount++; log(S, 'print', String(S.minCount)); minCompare(S); }
+      else log(S, 'note', 'running is False, so nothing is counted (line 105).');
+    } else {
+      flash(S, 'hrCb');
+      log(S, 'print', 'hrdetect');
+      if (S.running) { S.hrCount++; log(S, 'print', String(S.hrCount)); hrCompare(S); }
+      else log(S, 'note', 'running is False, so nothing is counted (line 117).');
+    }
+  }
+
+  /* ----- the program, mirroring clock9.py ----- */
+  function* searchFn(S, m, callKey) {
+    const name = N[m].search;
+    S.stack = ['main()', name];
+    if (!low(S, m)) {
+      if (S.ena[m]) {
+        const n = stepsToEntry(S, m);
+        setMode(S, 'homing');
+        log(S, 'mode', `${name}: the ${N[m].disc} is off its mark. Fast-stepping ${num(n)} steps (${dur(n)}) to the next one.`);
+      } else {
+        setMode(S, 'stuck');
+        log(S, 'warn', `${name} is stepping, but ${N[m].ena} is HIGH (motor off). The disc cannot move, so the switch never closes and this loop never ends.`);
+        mark(S, 'bug');
+      }
+      yield { kind: 'sleep', dur: 0.001, hl: m + 'Search', call: callKey, say: 'search', motor: m };
+      yield { kind: 'step', motor: m, n: Infinity, untilLow: true, fast: true, hl: m + 'Search', call: callKey, say: 'search' };
+    }
+    if (m === 'min') S.minCount = -1; else S.hrCount = -1;
+  }
+
+  function* program(S) {
+    const F = S.fixed;
+    S.ena.min = true; S.ena.hr = true;                 // lines 29-30
+    S.stack = ['startupMin()'];
+    S.ena.min = true;                                   // line 53
+    if (!low(S, 'min')) {
+      const n = stepsToEntry(S, 'min');
+      log(S, 'mode', `Startup (line 170): the minute disc is off its :00 mark. Fast-stepping ${num(n)} steps (${dur(n)}).`);
+      yield { kind: 'step', motor: 'min', n: Infinity, untilLow: true, fast: true, hl: 'startupMin', call: 170, say: 'startupMin' };
+    }
+    S.stack = ['startupHr()'];
+    if (F) S.ena.hr = true; else S.ena.min = true;      // line 58 (bug: enaMin)
+    if (!low(S, 'hr')) {
+      const n = stepsToEntry(S, 'hr');
+      log(S, 'mode', `Startup (line 171): the hour disc moves ${num(n)} steps to its next hour mark (${dur(n)}).`);
+      yield { kind: 'step', motor: 'hr', n: Infinity, untilLow: true, fast: true, hl: 'startupHr', call: 171, say: 'startupHr' };
+    }
+    S.detect = true;
+    log(S, 'note', `Lines 173–174 arm the switch callbacks. Startup done: the face shows ${faceText(S)}, the Pi clock says ${fmt(S.t).slice(0, 5)}. Nothing in clock9.py sets the hands to the current time.`);
+
+    while (true) {                                      // line 186
+      S.stack = ['main()'];
+      const c = clk(S.t), h = c.h, m = c.m;
+      if (C.startHour <= h && h < C.endHour) {          // line 190
+        S.inSleep = false;
+        let cond;
+        if (F) cond = !(h === C.endHour - 1 && m > C.endMinute);
+        else {
+          const x = (C.endHour - 1) & m;
+          cond = !(h === x && x > C.endMinute);
+          if (h === C.endHour - 1 && m > C.endMinute && !S.flags['late' + c.d]) {
+            S.flags['late' + c.d] = true;
+            log(S, 'warn', `Past 23:${C.endMinute}, but line 191 does not stop the clock. Python reads it as not (${h} == (23 & ${m}) > 45). 23 & ${m} = ${x}, so the test is never true and stepping carries on until midnight.`);
+            mark(S, 'bug');
+          }
+        }
+        if (cond) {
+          if (!S.running) log(S, 'mode', `Running mode (line 190): hour ${h} is between startHour 12 and endHour 24.`);
+          S.running = true; S.ena.min = true; S.ena.hr = true;
+          setMode(S, 'running');
+          S.stack = ['main()', 'minuteFwd()'];
+          yield { kind: 'step', motor: 'min', n: S.minRatio, hl: 'minuteFwd', call: 196, say: 'runMin' };
+          S.stack = ['main()', 'hourFwd()'];
+          yield { kind: 'step', motor: 'hr', n: S.hrRatio, hl: 'hourFwd', call: 197, say: 'runHr' };
+        } else {
+          if (S.mode !== 'idle') { log(S, 'mode', 'Past 23:45 (fixed line 191): stepping stops. The loop sleeps 1 s at a time until midnight, motors still powered.'); setMode(S, 'idle'); }
+          yield { kind: 'sleep', dur: 1, hl: 'sleep1', say: 'idle' };
+        }
+      } else {                                          // line 202: sleep mode
+        if (!S.inSleep) { S.inSleep = true; log(S, 'mode', `Sleep mode (line 202): hour ${h} is outside 12–23. running = False.`); }
+        S.running = false;
+        const before = S.moved;
+        if (F) {
+          if (!low(S, 'min')) S.ena.min = true;
+          yield* searchFn(S, 'min', 'f4');
+          if (!low(S, 'hr')) S.ena.hr = true;
+          yield* searchFn(S, 'hr', 'f7');
+          S.ena.min = false; S.ena.hr = false;
+          S.stack = ['main()'];
+          if (S.mode !== 'parked') { setMode(S, 'parked'); log(S, 'mode', 'Hands parked, motors off. The fixed loop checks the switches once a second.'); }
+          yield { kind: 'sleep', dur: 1, hl: 'fsleep', say: 'fparked' };
+        } else {
+          yield* searchFn(S, 'min', 205);
+          yield* searchFn(S, 'hr', 206);
+          if (!low(S, 'min')) yield* searchFn(S, 'min', 209);
+          if (!low(S, 'hr')) yield* searchFn(S, 'hr', 212);
+          if (low(S, 'min')) S.ena.min = false;
+          if (low(S, 'hr')) S.ena.hr = false;
+          S.stack = ['main()'];
+          if (S.moved === before && low(S, 'min') && low(S, 'hr')) {
+            if (S.mode !== 'parked') { setMode(S, 'parked'); log(S, 'mode', 'Hands parked, motors off (lines 214–218). This while loop has no sleep(), so Python now re-runs it flat out (one CPU core at 100%) until the hour changes.'); }
+            S.wake = false;
+            yield { kind: 'spin', until: (Math.floor(S.t / 3600) + 1) * 3600, hl: 'spin', say: 'spin' };
+          }
+        }
+      }
+    }
+  }
+
+  /* ----- scheduler ----- */
+  function exec(S, op, budget) {
+    if (op.kind === 'sleep') {
+      const use = Math.min(op.dur - op.acc, budget);
+      op.acc += use; S.t += use;
+      if (op.acc >= op.dur - 1e-12) op.finished = true;
+      return budget - use;
+    }
+    if (op.kind === 'spin') {
+      if (S.wake) { S.wake = false; op.finished = true; return budget; }
+      const use = Math.min(op.until - S.t, budget);
+      S.t += use; S.spinIters += use * SPIN_RATE;
+      if (S.t >= op.until - 1e-9) op.finished = true;
+      return budget - use;
+    }
+    const m = op.motor;
+    if (op.untilLow && low(S, m)) { op.finished = true; return budget; }
+    if (op.remaining <= 0) { op.finished = true; return budget; }
+    const stepT = 2 * (op.fast ? C.delayFast : S.delayMotor);
+    const total = op.acc + budget;
+    const possible = Math.floor(total / stepT + 1e-9);
+    if (possible < 1) { op.acc = total; S.t += budget; return 0; }
+    let n = Math.min(op.remaining, possible), hit = false;
+    if (S.ena[m]) { const te = stepsToEntry(S, m); if (te <= n) { n = te; hit = true; } }
+    if (S.ena[m]) { S.pos[m] += n; S.moved++; }
+    op.remaining -= n; op.done += n;
+    const consumed = n * stepT - op.acc;
+    const hBefore = Math.floor(S.t / 3600);
+    op.acc = 0; S.t += consumed; budget -= consumed;
+    if (!S.ena[m]) {
+      const hAfter = Math.floor(S.t / 3600);
+      for (let k = hBefore + 1; k <= hAfter; k++) {
+        if (mod(k, 24) === C.startHour) {
+          log(S, 'warn', `12:00: the clock should start now, but the program is still inside ${N[m].search}, pulsing a motor that is switched off. The hands stay parked all day.`);
+          mark(S, 'bug');
+        }
+      }
+    }
+    if (hit) edge(S, m);
+    if (op.remaining <= 0 || (op.untilLow && low(S, m))) op.finished = true;
+    return budget;
+  }
+  function pull(S) {
+    const r = S.gen.next();
+    if (r.done) return false;
+    S.op = Object.assign({ acc: 0, done: 0 }, r.value);
+    if (S.op.kind === 'step') S.op.remaining = S.op.n;
+    return true;
+  }
+  function run(S, budget) {
+    let guard = 0;
+    while (budget > 1e-9 && guard++ < 400000) {
+      if (!S.op) { if (!pull(S)) return; continue; }
+      budget = exec(S, S.op, budget);
+      if (S.op.finished) S.op = null;
+    }
+  }
+  function advance(S, budget) {
+    while (budget > 1e-9) {
+      if (S.sched.length && S.sched[0].t <= S.t + budget) {
+        const d = Math.max(0, S.sched[0].t - S.t);
+        run(S, d); budget -= d;
+        S.sched.shift().fn(S);
+        continue;
+      }
+      run(S, budget); budget = 0;
+    }
+    if (!S.op) pull(S);
+  }
+  function fastForward(S, target) {
+    quiet = true;
+    let guard = 0;
+    while (S.t < target - 1e-6 && guard++ < 100000) advance(S, Math.min(600, target - S.t));
+    quiet = false;
+    S.flash = null;
+    log(S, 'sep', `Fast-forwarded to ${fmt(S.t)}${clk(S.t).d ? ' on day ' + (clk(S.t).d + 1) : ''}.`);
+  }
+  function slip(S, m) {
+    if (S.ena[m]) { log(S, 'note', `${N[m].Disc}: the motor is powered (${N[m].ena} LOW) and holds the disc. Nothing moved.`); return; }
+    const P = PERIOD[m], from = S.pos[m], wasLow = low(S, m);
+    let p = from - SLIP;
+    const overMark = mod(p, P) < WIDTH[m];
+    if (overMark) p = Math.floor(Math.floor(p / P) * P) - SLIP;   // keep going until the switch opens
+    log(S, 'warn', `${N[m].Disc} slipped back ${from - p} steps while its motor was off. It is now off its mark, so its switch reads HIGH.`);
+    mark(S, 'slip');
+    if (overMark && !wasLow) { S.pos[m] = from - SLIP; edge(S, m); }   // it passed over the switch on the way
+    S.pos[m] = p;
+    S.wake = true;
+  }
+  function makeState(fixed, piSec, handsMin) {
+    const S = {
+      fixed, t: piSec,
+      pos: { min: Math.round(mod(handsMin, 60) / 60 * REV.min), hr: Math.round(mod(handsMin, 720) / 720 * REV.hr) },
+      ena: { min: false, hr: false }, detect: false, lastEdge: { min: -1e12, hr: -1e12 },
+      running: false, inSleep: false, minCount: -1, hrCount: -1, minRatio: C.minRatio, hrRatio: C.hrRatio, delayMotor: C.delayMotor,
+      op: null, stack: ['module'], mode: 'startup', moved: 0, wake: false, spinIters: 0,
+      log: [], logSeq: 0, evSeq: 0, segs: [{ mode: 'startup', t0: piSec, t1: piSec }], marks: [], sched: [], flags: {}, flash: null,
+    };
+    S.gen = program(S);
+    log(S, 'mode', `clock9.py starts at ${fmt(piSec)}. Lines 29–30 power both motors.`);
+    pull(S);
+    return S;
+  }
+  return { C, LOOP_T, REV, PERIOD, WIDTH, N, low, clk, fmt, pad, mod, reading, faceText, makeState, advance, fastForward, slip, stepsToEntry };
+})();
+</script>
+
+<script>
+/* ---------- UI ---------- */
+(function () {
+  'use strict';
+  const { C, REV, PERIOD, WIDTH, N, low, clk, fmt, pad, mod, reading } = SIM;
+  const $ = id => document.getElementById(id);
+  const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const SVGNS = 'http://www.w3.org/2000/svg';
+
+  /* ----- clock9.py listing (real line numbers) ----- */
+  const SRC = String.raw`fold|Lines 1–28: imports, pin numbers (BOARD mode), GPIO.setup for step, enable, direction and switch pins.
+29|GPIO.output(enaMin, GPIO.LOW)
+30|GPIO.output(enaHr, GPIO.LOW)
+31|
+32|running = False
+33|minCount = -1
+34|hrCount = -1
+35|
+36|
+37|###############################################################################################################
+38|delayMotor = 0.035370 #0.151 * 1.02 = 1/[(0.396rpm * 1000ppr) / 60] change this for speed of both motors
+39|delayMotorFast = 0.001 #fast setting used for set up
+40|deltaMin = delayMotor * 0.00 #2% change every time theres a difference in the time
+41|hrBounce = 200000 #200000 = delay time to stop switch activating
+42|minBounce = 36000 #12000 = delay time to stop switch activating
+43|minRatio = 1238 # 12 hours including 0, change this to configure the ratio between disc
+44|hrRatio = 100 #Ratio multiplier
+45|startHour = 12 #change start hour
+46|endHour = startHour + 12 # 12 hours run time
+47|endMinute = 45
+48|###############################################################################################################
+49|
+50|
+51|
+52|def startupMin():
+53|    GPIO.output(enaMin, GPIO.LOW)
+54|    while GPIO.input(switchMin) == GPIO.HIGH:
+55|        minuteFast()
+56|
+57|def startupHr():
+58|    GPIO.output(enaMin, GPIO.LOW)
+59|    while GPIO.input(switchHr) == GPIO.HIGH:
+60|        hourFast()
+61|
+62|def minuteFwd():
+63|    global minRatio
+64|    global delayMotor
+65|    global stepMin
+66|    for x in range (minRatio):
+67|        GPIO.output(stepMin, GPIO.HIGH)
+68|        sleep(delayMotor)
+69|        GPIO.output(stepMin, GPIO.LOW)
+70|        sleep(delayMotor)
+71|
+72|def hourFwd():
+73|    global hrRatio
+74|    global delayMotor
+75|    global stepHr
+76|    for i in range (hrRatio):
+77|        GPIO.output(stepHr, GPIO.HIGH)
+78|        sleep(delayMotor)
+79|        GPIO.output(stepHr, GPIO.LOW)
+80|        sleep(delayMotor)
+fold|Lines 81–97: minuteFast() and hourFast(), one step each with two sleep(0.001) calls.
+98|def switchMinDetect(channel):
+99|    global switchMin
+100|    global minCount
+101|    global running
+102|
+103|    if GPIO.input(switchMin) == GPIO.LOW:
+104|        print("mindetect")
+105|        if running == True:
+106|            minCount += 1
+107|            print(minCount)
+108|            minCompare()
+109|
+110|def switchHrDetect(channel):
+111|    global switchHr
+112|    global hrCount
+113|    global running
+114|
+115|    if GPIO.input(switchHr) == GPIO.LOW:
+116|        print("hrdetect")
+117|        if running == True:
+118|            hrCount += 1
+119|            print(hrCount)
+120|            hrCompare()
+121|
+122|def minCompare():
+123|    global minCount
+124|    global delayMotor
+125|    global deltaMin
+126|    minuteStamp = int(time.strftime('%M'))
+127|    secondStamp = int(time.strftime('%S'))
+128|
+129|    if minCount < minuteStamp:
+130|        delayMotor = delayMotor - deltaMin
+131|        print("speed up")
+132|    elif minCount > minuteStamp & secondStamp > 30 :
+133|        delayMotor = delayMotor + deltaMin
+134|        print("speed down")
+135|
+136|def hrCompare():
+137|    global hrCount
+138|    global minRatio
+139|    global startHour
+140|    hourStamp = int(time.strftime('%H'))
+141|    minuteStamp = int(time.strftime('%M'))
+142|
+143|    if hrCount + startHour < hourStamp:
+144|        minRatio -= 1
+145|        print("ratio down")
+146|    elif hrCount + startHour > hourStamp & minuteStamp > 5 :
+147|        minRatio += 1
+148|        print("ratio up")
+149|
+150|def minSearch():
+151|    global minCount
+152|    global switchMin
+153|
+154|    if GPIO.input(switchMin) == GPIO.HIGH:
+155|        sleep(0.001)
+156|        while GPIO.input(switchMin) == GPIO.HIGH:
+157|            minuteFast()
+158|    minCount = -1
+159|
+160|def hrSearch():
+161|    global hrCount
+162|    global switchHr
+163|
+164|    if GPIO.input(switchHr) == GPIO.HIGH:
+165|        sleep(0.001)
+166|        while GPIO.input(switchHr) == GPIO.HIGH:
+167|            hourFast()
+168|    hrCount = -1
+169|
+170|startupMin()
+171|startupHr()
+172|
+173|GPIO.add_event_detect(switchMin, GPIO.FALLING, callback=switchMinDetect, bouncetime = minBounce)
+174|GPIO.add_event_detect(switchHr, GPIO.FALLING, callback=switchHrDetect, bouncetime = hrBounce)
+175|
+176|def main():
+177|    global hrCount
+178|    global minCount
+179|    global running
+180|    global hrBounce
+181|    global minBounce
+182|    global startHour
+183|    global endHour
+184|
+185|    try:
+186|        while True:
+187|            hourStamp = int(time.strftime('%H'))
+188|            minuteStamp = int(time.strftime('%M'))
+189|
+190|            if startHour<=hourStamp<endHour:  #Running Mode
+191|                if not hourStamp == endHour - 1 & minuteStamp > endMinute :
+192|                    running = True
+193|                    GPIO.output(enaMin, GPIO.LOW) #Enable min motor
+194|                    GPIO.output(enaHr, GPIO.LOW) #Enable hr motor
+195|
+196|                    minuteFwd()
+197|                    hourFwd()
+198|
+199|                else:
+200|                    sleep(1)
+201|
+202|            else:   #Sleep mode
+203|                running = False
+204|
+205|                minSearch()
+206|                hrSearch()
+207|
+208|                if GPIO.input(switchMin) == GPIO.HIGH:
+209|                    minSearch()
+210|
+211|                if GPIO.input(switchHr) == GPIO.HIGH:
+212|                    hrSearch()
+213|
+214|                if GPIO.input(switchMin) == GPIO.LOW:
+215|                    GPIO.output(enaMin, GPIO.HIGH) #Disable min motor
+216|
+217|                if GPIO.input(switchHr) == GPIO.LOW:
+218|                    GPIO.output(enaHr, GPIO.HIGH) #Disable hr motor
+219|
+220|    except KeyboardInterrupt:
+221|        GPIO.output(enaMin, GPIO.HIGH)
+222|        GPIO.output(enaHr, GPIO.HIGH)
+223|        GPIO.cleanup()
+224|
+225|if __name__ == "__main__":
+226|    main()`;
+
+  const FIX_TEXT = {
+    58: '    GPIO.output(enaHr, GPIO.LOW)',
+    132: '    elif minCount > minuteStamp and secondStamp > 30 :',
+    146: '    elif hrCount + startHour > hourStamp and minuteStamp > 5 :',
+    191: '                if not (hourStamp == endHour - 1 and minuteStamp > endMinute):',
+  };
+  const FIX_BLOCK = [
+    ['f1', '                running = False'],
+    ['f2', '                if GPIO.input(switchMin) == GPIO.HIGH:'],
+    ['f3', '                    GPIO.output(enaMin, GPIO.LOW) # power the motor before searching'],
+    ['f4', '                minSearch()'],
+    ['f5', '                if GPIO.input(switchHr) == GPIO.HIGH:'],
+    ['f6', '                    GPIO.output(enaHr, GPIO.LOW)'],
+    ['f7', '                hrSearch()'],
+    ['f8', '                GPIO.output(enaMin, GPIO.HIGH) #Disable min motor'],
+    ['f9', '                GPIO.output(enaHr, GPIO.HIGH) #Disable hr motor'],
+    ['f10', '                sleep(1) # check once a second instead of spinning'],
+  ];
+  const PROBLEMS = {
+    orig: [
+      { key: '191', kind: 'bug', tag: 'L191', text: '& instead of and. Python reads not (hourStamp == (23 & minuteStamp) > 45), which is always True, so the 23:45 stop never happens.' },
+      { key: '202', kind: 'bug', tag: 'L202', text: 'Sleep mode never sleeps, so one CPU core runs at 100% all night. The motors are switched off, so if a disc slips, minSearch() or hrSearch() pulses a dead motor forever and 12:00 is missed.' },
+      { key: '146', kind: 'bug', tag: 'L146', text: '& instead of and. Whether "ratio up" fires depends on hourStamp & minuteStamp, a bitwise AND.' },
+      { key: '143', kind: 'sim', tag: 'L143', text: 'Found by the simulation: hrCount starts at −1 while the hour disc sits on the 12 mark, so hrCompare() treats an on-time hour hand as an hour late and lowers minRatio ("ratio down"). Assumes a clean switch.' },
+      { key: '58', kind: 'bug', tag: 'L58', text: 'startupHr() powers enaMin instead of enaHr. It only works because line 30 already powered the hour motor.' },
+      { key: '132', kind: 'bug', tag: 'L132', text: '& instead of and in minCompare(). No visible effect, because deltaMin is 0.' },
+      { key: '40', kind: 'note', tag: 'L40', text: 'deltaMin = delayMotor * 0.00, so the speed corrections change nothing.' },
+    ],
+    fixed: [
+      { key: '191', kind: 'fix', tag: 'L191', text: 'Brackets and "and": stepping stops after 23:45.' },
+      { key: 'f2', kind: 'fix', tag: 'L203+', text: 'Sleep mode powers a motor before searching with it, turns both off, then sleeps 1 s between checks.' },
+      { key: '146', kind: 'fix', tag: 'L146', text: '"and" instead of "&".' },
+      { key: '58', kind: 'fix', tag: 'L58', text: 'Powers enaHr.' },
+      { key: '132', kind: 'fix', tag: 'L132', text: '"and" instead of "&".' },
+      { key: '143', kind: 'sim', tag: 'L143', text: 'Not changed: hrCompare() still treats an on-time hour hand as an hour late.' },
+    ],
+  };
+  const HL = {
+    startupMin: [53, 54, 55], startupHr: [58, 59, 60],
+    minuteFwd: [66, 67, 68, 69, 70], hourFwd: [76, 77, 78, 79, 80],
+    sleep1: [199, 200],
+    minSearch: [154, 155, 156, 157], hrSearch: [164, 165, 166, 167],
+    spin: [186, 187, 188, 190, 202, 203, 205, 206, 208, 211, 214, 215, 217, 218],
+    fsleep: ['f10'],
+    minCb: [103, 104, 105, 106, 107, 108, 126, 127, 129, 130, 131, 132, 133, 134],
+    hrCb: [115, 116, 117, 118, 119, 120, 140, 141, 143, 144, 145, 146, 147, 148],
+  };
+
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  function hi(code) {
+    const i = code.indexOf('#');
+    const body = i >= 0 ? code.slice(0, i) : code;
+    const cm = i >= 0 ? code.slice(i) : '';
+    const parts = body.split(/("[^"]*"|'[^']*')/);
+    let out = parts.map((p, k) => k % 2 ? '<span class="s">' + esc(p) + '</span>'
+      : esc(p).replace(/\b(def|if|elif|else|while|for|in|not|and|or|global|try|except|return|True|False|None)\b/g, '<span class="k">$1</span>')).join('');
+    if (cm) out += '<span class="c">' + esc(cm) + '</span>';
+    return out;
+  }
+
+  let lineEls = {};
+  let lastSig = '', lastLogId = 0, lastWatch = {}, tlSig = '', lastScrollKey = '';
+  function buildListing(fixed) {
+    const box = $('codeBox');
+    box.textContent = '';
+    lineEls = {};
+    const marks = {};
+    PROBLEMS[fixed ? 'fixed' : 'orig'].forEach(p => { marks[p.key] = p; });
+    const add = (key, no, text, cls, mk, title) => {
+      const d = document.createElement('div');
+      d.className = 'ln' + (cls ? ' ' + cls : '');
+      d.innerHTML = '<span class="no">' + no + '</span><span class="mk"' + (title ? ' title="' + esc(title).replace(/"/g, '&quot;') + '"' : '') + '>' + mk + '</span><span class="tx">' + (cls === 'fold' ? esc(text) : hi(text)) + '</span>';
+      box.appendChild(d);
+      if (key) lineEls[key] = d;
+    };
+    for (const raw of SRC.split('\n')) {
+      const bar = raw.indexOf('|');
+      const no = raw.slice(0, bar), text = raw.slice(bar + 1);
+      if (no === 'fold') { add(null, '', text, 'fold', '⋯'); continue; }
+      const n = +no;
+      if (fixed && n >= 203 && n <= 218) {
+        if (n === 203) FIX_BLOCK.forEach(([k, t]) => add(k, '+', t, 'fix', k === 'f2' ? '✓' : '', k === 'f2' ? marks.f2.text : ''));
+        continue;
+      }
+      const p = marks[no];
+      if (fixed && FIX_TEXT[n]) { add(no, n, FIX_TEXT[n], 'fix', '✓', p ? p.text : ''); continue; }
+      if (p) add(no, n, text, p.kind, p.kind === 'bug' ? '!' : p.kind === 'note' ? '?' : '◆', p.text);
+      else add(no, n, text, '', '');
+    }
+    const ul = $('probList');
+    ul.textContent = '';
+    $('probTitle').textContent = fixed ? 'What the fixes change' : 'Problems marked in the code';
+    PROBLEMS[fixed ? 'fixed' : 'orig'].forEach(p => {
+      const li = document.createElement('li');
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = p.kind;
+      b.innerHTML = '<span class="tag">' + p.tag + '</span><span>' + esc(p.text) + '</span>';
+      b.addEventListener('click', () => scrollCodeTo(lineEls[p.key], true));
+      li.appendChild(b); ul.appendChild(li);
+    });
+    lastSig = ''; lastScrollKey = '';
+  }
+  function scrollCodeTo(el, force) {
+    if (!el) return;
+    const box = $('codeBox');
+    const top = el.offsetTop, bottom = top + el.offsetHeight;
+    if (!force && top >= box.scrollTop + 8 && bottom <= box.scrollTop + box.clientHeight - 8) return;
+    box.scrollTo({ top: Math.max(0, top - box.clientHeight * 0.3), behavior: reduced ? 'auto' : 'smooth' });
+  }
+
+  /* ----- dial ----- */
+  const dial = $('dial');
+  const mk = (tag, attrs, parent) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); (parent || dial).appendChild(e); return e; };
+  const pt = (r, a) => [200 + r * Math.sin(a * Math.PI / 180), 200 - r * Math.cos(a * Math.PI / 180)];
+  function arc(r, a0, a1) {
+    const [x0, y0] = pt(r, a0), [x1, y1] = pt(r, a1);
+    return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+  }
+  mk('circle', { cx: 200, cy: 200, r: 182, class: 'face' });
+  for (let i = 0; i < 60; i++) {
+    const major = i % 5 === 0;
+    const [x0, y0] = pt(major ? 160 : 168, i * 6), [x1, y1] = pt(177, i * 6);
+    mk('line', { x1: x0.toFixed(2), y1: y0.toFixed(2), x2: x1.toFixed(2), y2: y1.toFixed(2), class: major ? 'tick major' : 'tick' });
+  }
+  for (let h = 1; h <= 12; h++) {
+    const [x, y] = pt(140, h * 30);
+    const t = mk('text', { x: x.toFixed(1), y: (y + 9).toFixed(1), 'text-anchor': 'middle', class: 'num' });
+    t.textContent = h;
+  }
+  // switch marks, drawn at true scale
+  const minZoneDeg = WIDTH.min / REV.min * 360;
+  const hrZoneDeg = WIDTH.hr / REV.hr * 360;
+  mk('circle', { cx: 200, cy: 200, r: 190, class: 'track' });
+  const minZone = mk('path', { d: arc(190, 0, minZoneDeg), class: 'zone zmin' });
+  mk('circle', { cx: 200, cy: 200, r: 116, class: 'track' });
+  const hrZones = [];
+  for (let k = 0; k < 12; k++) hrZones.push(mk('path', { d: arc(116, k * 30, k * 30 + hrZoneDeg), class: 'zone zhr' }));
+  const modeText = mk('text', { x: 200, y: 268, 'text-anchor': 'middle', class: 'mode' });
+  const modeSub = mk('text', { x: 200, y: 286, 'text-anchor': 'middle', class: 'modesub' });
+  // Pi-time hands, then the motor-driven hands on top
+  const gH = mk('g', {}); mk('line', { x1: 0, y1: 14, x2: 0, y2: -104, class: 'ghost gh' }, gH);
+  const gM = mk('g', {}); mk('line', { x1: 0, y1: 18, x2: 0, y2: -172, class: 'ghost gm' }, gM);
+  const hG = mk('g', {}); const hP = mk('path', { d: 'M-6 18 L-4 -98 L0 -106 L4 -98 L6 18 Z', class: 'hand' }, hG);
+  const mG = mk('g', {}); const mP = mk('path', { d: 'M-4 22 L-2.6 -160 L0 -168 L2.6 -160 L4 22 Z', class: 'hand' }, mG);
+  mk('circle', { cx: 200, cy: 200, r: 8, class: 'cap' });
+  mk('circle', { cx: 200, cy: 200, r: 2.5, class: 'pin' });
+
+  /* ----- controls ----- */
+  const SCEN = {
+    day: { name: 'Normal day', pi: '11:58:30', hands: '12:00', speed: 60,
+      blurb: 'clock9.py starts at 11:58 with the hands parked at 12:00. At 12:00 the main loop starts stepping. Watch the two hands take turns, then the hourly switch callbacks in the console. Try 3600× to watch a whole afternoon.' },
+    afternoon: { name: 'Run Clock at 14:20', pi: '14:20:00', hands: '09:37', speed: 10,
+      blurb: 'Someone clicks Run Clock at 14:20 while the hands show 9:37. Startup only moves each hand forward to its next switch mark, so the clock runs about 4 h 20 min slow for the rest of the day.' },
+    midnight: { name: 'Around midnight', pi: '11:58:30', hands: '12:00', ff: 23 * 3600 + 40 * 60, speed: 60,
+      blurb: 'Fast-forwarded through a whole day of running to 23:40. The code is meant to stop stepping at 23:45. Watch 23:45 and midnight, then switch to With fixes and compare.' },
+    slip: { name: 'Disc slips at night', pi: '11:58:30', hands: '12:00', ff: 86400 + 58 * 60 + 30, slipAt: 86400 + 3600, speed: 60,
+      blurb: 'Fast-forwarded to 00:58 on day 2, motors off for the night. At 01:00 the minute disc slips back off its :00 mark. Press Next event to jump ahead and see whether the clock starts at 12:00.' },
+    custom: { name: 'Custom', speed: null,
+      blurb: 'Choose the Pi time when clock9.py starts and where the hands are, then press Restart.' },
+  };
+  const SPEEDS = [1, 10, 60, 600, 3600];
+  let scen = 'day', fixed = false, speed = 60, playing = !reduced, S = null;
+
+  const scenChips = $('scenChips');
+  Object.keys(SCEN).forEach(k => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.dataset.scen = k; b.textContent = SCEN[k].name;
+    b.addEventListener('click', () => { scen = k; restart(true); });
+    scenChips.appendChild(b);
+  });
+  const speedChips = $('speedChips');
+  SPEEDS.forEach(v => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.dataset.speed = v; b.textContent = v + '×';
+    b.addEventListener('click', () => { speed = v; syncChips(); });
+    speedChips.appendChild(b);
+  });
+  document.querySelectorAll('#verChips .chip').forEach(b => b.addEventListener('click', () => {
+    fixed = b.dataset.ver === 'fixed';
+    buildListing(fixed);
+    restart(false);
+  }));
+  $('playBtn').addEventListener('click', () => { playing = !playing; syncChips(); });
+  $('restartBtn').addEventListener('click', () => restart(false));
+  $('nextBtn').addEventListener('click', () => {
+    const seq = S.evSeq; let n = 0;
+    while (S.evSeq === seq && n++ < 40 * 1800) SIM.advance(S, 2);
+  });
+  $('slipMin').addEventListener('click', () => SIM.slip(S, 'min'));
+  $('slipHr').addEventListener('click', () => SIM.slip(S, 'hr'));
+
+  function syncChips() {
+    scenChips.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.scen === scen)));
+    speedChips.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.speed === speed)));
+    document.querySelectorAll('#verChips .chip').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.ver === 'fixed') === fixed)));
+    $('playBtn').textContent = playing ? 'Pause' : 'Play';
+    $('customRow').hidden = scen !== 'custom';
+    $('blurb').textContent = SCEN[scen].blurb;
+  }
+  const toSec = v => { const p = (v || '0:0').split(':').map(Number); return (p[0] || 0) * 3600 + (p[1] || 0) * 60 + (p[2] || 0); };
+  function restart(setSpeed) {
+    const sc = SCEN[scen];
+    const pi = scen === 'custom' ? toSec($('piTime').value) : toSec(sc.pi);
+    const hands = scen === 'custom' ? $('handsTime').value : sc.hands;
+    S = SIM.makeState(fixed, pi, toSec(hands) / 60);
+    if (sc.slipAt) S.sched.push({ t: sc.slipAt, fn: s => SIM.slip(s, 'min') });
+    if (sc.ff) SIM.fastForward(S, sc.ff);
+    if (setSpeed && sc.speed) speed = sc.speed;
+    resetRender();
+    syncChips();
+  }
+
+  /* ----- render ----- */
+  const consoleEl = $('console');
+  const MODES = { startup: ['STARTUP', 'finding the switch marks'], running: ['RUNNING', 'stepping'], idle: ['WAITING', 'after 23:45'], homing: ['HOMING', 'sleep mode'], parked: ['PARKED', 'sleep mode'], stuck: ['STUCK', 'loop never ends'] };
+  const DIFF_SUB = { idle: 'stopped until midnight', homing: 'sleep mode, homing', parked: 'parked until 12:00', stuck: 'program stuck' };
+
+  const WATCH = [
+    ['running', () => S.running ? 'True' : 'False'],
+    ['minCount', () => String(S.minCount)],
+    ['hrCount', () => String(S.hrCount)],
+    ['minRatio', () => S.minRatio + (S.minRatio !== C.minRatio ? '  (' + (S.minRatio > C.minRatio ? '+' : '') + (S.minRatio - C.minRatio) + ')' : '')],
+    ['delayMotor', () => S.delayMotor.toFixed(6)],
+    ['enaMin', () => S.ena.min ? 'LOW · motor on' : 'HIGH · motor off'],
+    ['enaHr', () => S.ena.hr ? 'LOW · motor on' : 'HIGH · motor off'],
+    ['switchMin', () => low(S, 'min') ? 'LOW · on mark' : 'HIGH'],
+    ['switchHr', () => low(S, 'hr') ? 'LOW · on mark' : 'HIGH'],
+  ];
+  const watchEls = {};
+  function buildWatch() {
+    const dl = $('watch');
+    dl.textContent = '';
+    WATCH.forEach(([k]) => {
+      const dt = document.createElement('dt'); dt.textContent = k;
+      const dd = document.createElement('dd');
+      dl.appendChild(dt); dl.appendChild(dd);
+      watchEls[k] = dd;
+    });
+  }
+  function resetRender() {
+    consoleEl.textContent = '';
+    lastLogId = 0; lastSig = ''; tlSig = ''; lastScrollKey = ''; lastWatch = {};
+    buildWatch();
+  }
+
+  function fmtDiff(sec) {
+    const a = Math.abs(sec), sign = sec < 0 ? '−' : '+';
+    if (a < 2) return 'in step';
+    if (a < 60) return sign + Math.round(a) + ' s';
+    if (a < 3600) { const m = Math.floor(a / 60), s = Math.min(59, Math.round(a % 60)); return sign + m + ' min ' + pad(s) + ' s'; }
+    const tm = Math.round(a / 60); return sign + Math.floor(tm / 60) + ' h ' + pad(tm % 60) + ' min';
+  }
+  const fmtBig = n => n >= 1e6 ? (n / 1e6).toFixed(1) + ' million' : Math.round(n).toLocaleString('en-GB');
+
+  function motorState(m) {
+    const op = S.op;
+    const stepping = op && op.kind === 'step' && op.motor === m;
+    if (stepping && !S.ena[m]) return ['dead', 'Pulsing, but the driver is off: the disc does not move'];
+    if (stepping && op.fast) return ['moving', 'Stepping fast · 500 steps/s'];
+    if (stepping) return ['moving', 'Stepping · ' + (1 / (2 * S.delayMotor)).toFixed(1) + ' steps/s'];
+    if (S.ena[m]) return ['hold', 'Powered, holding'];
+    return ['off', 'Off · no holding torque'];
+  }
+
+  function nowText() {
+    const op = S.op;
+    if (!op) return '';
+    const name = op.motor ? N[op.motor].search : '';
+    switch (op.say) {
+      case 'startupMin': return 'Startup: fast-stepping the minute disc (2 ms per step) until its switch closes at the :00 mark.';
+      case 'startupHr': return S.fixed ? 'Startup: fast-stepping the hour disc to the next hour mark.'
+        : 'Startup: fast-stepping the hour disc to the next hour mark. Line 58 powers enaMin, not enaHr. This only works because line 30 already powered the hour motor.';
+      case 'runMin': return `minuteFwd() pulses the minute motor ${op.n.toLocaleString('en-GB')} times at ${(2 * S.delayMotor).toFixed(4)} s per step, which takes about ${(op.n * 2 * S.delayMotor).toFixed(1)} s. The hour hand does not move during this time.`;
+      case 'runHr': return `hourFwd() pulses the hour motor ${op.n} times, about ${(op.n * 2 * S.delayMotor).toFixed(1)} s. Now the minute hand waits. Afterwards the loop reads the Pi clock again (line 187).`;
+      case 'idle': return 'After 23:45 the fixed code stops stepping and sleeps 1 s at a time until midnight. The motors stay powered.';
+      case 'search': return S.ena[op.motor]
+        ? `Sleep mode: ${name} fast-steps the ${N[op.motor].disc} until its switch reads LOW.`
+        : `Stuck in ${name}: the ${N[op.motor].disc} switch reads HIGH, but ${N[op.motor].ena} is HIGH, so the driver is off. Every pulse does nothing and the while loop never exits. Because main() never gets back to line 187, the clock will not start at 12:00.`;
+      case 'spin': return 'Sleep mode with the hands parked and both motors off. The while loop has no sleep(), so Python re-runs it as fast as it can, checking the switches thousands of times a second, until the hour changes. A disc that moves now is caught by the next pass.';
+      case 'fparked': return 'Sleep mode (fixed): hands parked, motors off. The loop checks the switches once a second and powers a motor before re-homing a disc that has moved.';
+    }
+    return '';
+  }
+
+  function updateCode() {
+    const op = S.op;
+    const now = performance.now();
+    const body = op ? (HL[op.hl] || []).map(String) : [];
+    const call = op && op.call != null ? String(op.call) : '';
+    const stuck = !!(op && op.kind === 'step' && !S.ena[op.motor]);
+    const fl = S.flash && S.flash.until > now ? HL[S.flash.key].map(String) : [];
+    const sig = body.join(',') + '|' + call + '|' + stuck + '|' + fl.join(',');
+    if (sig === lastSig) return;
+    lastSig = sig;
+    for (const k in lineEls) lineEls[k].classList.remove('active', 'caller', 'stuck', 'flash');
+    body.forEach(k => lineEls[k] && lineEls[k].classList.add(stuck ? 'stuck' : 'active'));
+    if (call && lineEls[call]) lineEls[call].classList.add('caller');
+    fl.forEach(k => lineEls[k] && lineEls[k].classList.add('flash'));
+    const target = fl.length ? fl[0] : body[0];
+    if (target && target !== lastScrollKey) { lastScrollKey = target; scrollCodeTo(lineEls[target], false); }
+  }
+
+  function updateConsole() {
+    const fresh = S.log.filter(e => e.id > lastLogId);
+    if (!fresh.length) return;
+    const atBottom = consoleEl.scrollHeight - consoleEl.scrollTop - consoleEl.clientHeight < 48;
+    const frag = document.createDocumentFragment();
+    fresh.forEach(e => {
+      const row = document.createElement('div');
+      row.className = 'entry ' + e.type;
+      const c = clk(e.t);
+      const t = document.createElement('span'); t.className = 't'; t.textContent = (c.d ? 'd' + (c.d + 1) + ' ' : '') + fmt(e.t);
+      const x = document.createElement('span'); x.className = 'x'; x.textContent = e.text;
+      row.appendChild(t); row.appendChild(x);
+      frag.appendChild(row);
+    });
+    consoleEl.appendChild(frag);
+    lastLogId = fresh[fresh.length - 1].id;
+    while (consoleEl.childElementCount > 500) consoleEl.removeChild(consoleEl.firstChild);
+    if (atBottom) consoleEl.scrollTop = consoleEl.scrollHeight;
+  }
+
+  const tlBar = $('tlBar'), tlMarks = $('tlMarks'), tlCursor = $('tlCursor');
+  (function buildHours() {
+    const hrs = $('tlHours');
+    for (let h = 0; h <= 24; h += 3) {
+      const s = document.createElement('span');
+      s.style.left = (h / 24 * 100) + '%';
+      s.textContent = pad(h) + ':00';
+      if (h === 0) s.className = 'first';
+      else if (h === 24) s.className = 'last';
+      else if (h % 6 !== 0) s.className = 'minor';
+      hrs.appendChild(s);
+    }
+    const it = $('tlIntended');
+    it.style.left = (12 / 24 * 100) + '%';
+    it.style.width = (11.75 / 24 * 100) + '%';
+  })();
+  let lastSegEl = null;
+  function updateTimeline() {
+    const c = clk(S.t), d0 = c.d * 86400, d1 = d0 + 86400;
+    const sig = c.d + '|' + S.segs.length + '|' + S.marks.length + '|' + S.segs[0].t0;
+    const pct = t => ((Math.min(Math.max(t, d0), d1) - d0) / 86400 * 100);
+    if (sig !== tlSig) {
+      tlSig = sig;
+      tlBar.textContent = ''; tlMarks.textContent = ''; lastSegEl = null;
+      S.segs.forEach((g, i) => {
+        const end = i === S.segs.length - 1 ? S.t : g.t1;
+        if (end <= d0 || g.t0 >= d1) return;
+        const el = document.createElement('div');
+        el.className = 'seg ' + g.mode;
+        el.style.left = pct(g.t0) + '%';
+        el.style.width = Math.max(0, pct(end) - pct(g.t0)) + '%';
+        tlBar.appendChild(el);
+        if (i === S.segs.length - 1) lastSegEl = el;
+      });
+      S.marks.forEach(m => {
+        if (m.t < d0 || m.t >= d1) return;
+        const el = document.createElement('div');
+        el.className = 'mark ' + m.kind;
+        el.style.left = pct(m.t) + '%';
+        tlMarks.appendChild(el);
+      });
+      $('tlDay').textContent = 'Day ' + (c.d + 1);
+    } else if (lastSegEl) {
+      const g = S.segs[S.segs.length - 1];
+      lastSegEl.style.width = Math.max(0, pct(S.t) - pct(g.t0)) + '%';
+    }
+    tlCursor.style.left = pct(S.t) + '%';
+  }
+
+  function render() {
+    const c = clk(S.t);
+    const aM = mod(S.pos.min, REV.min) / REV.min * 360;
+    const aH = mod(S.pos.hr, REV.hr) / REV.hr * 360;
+    mG.setAttribute('transform', 'translate(200 200) rotate(' + aM.toFixed(3) + ')');
+    hG.setAttribute('transform', 'translate(200 200) rotate(' + aH.toFixed(3) + ')');
+    const secOfDay = S.t - c.d * 86400;
+    gM.setAttribute('transform', 'translate(200 200) rotate(' + (mod(secOfDay, 3600) / 3600 * 360).toFixed(3) + ')');
+    gH.setAttribute('transform', 'translate(200 200) rotate(' + (mod(secOfDay, 43200) / 43200 * 360).toFixed(3) + ')');
+    const ms = motorState('min'), hs = motorState('hr');
+    mP.setAttribute('class', 'hand ' + ms[0]);
+    hP.setAttribute('class', 'hand ' + hs[0]);
+    const lowMin = low(S, 'min'), lowHr = low(S, 'hr');
+    minZone.setAttribute('class', 'zone zmin' + (lowMin ? ' on' : ''));
+    const activeHr = Math.floor(mod(S.pos.hr, REV.hr) / PERIOD.hr) % 12;
+    hrZones.forEach((z, k) => z.setAttribute('class', 'zone zhr' + (lowHr && k === activeHr ? ' on' : '')));
+    const md = MODES[S.mode] || ['', ''];
+    modeText.textContent = md[0];
+    modeText.setAttribute('class', 'mode ' + S.mode);
+    modeSub.textContent = md[1];
+
+    $('rPi').textContent = fmt(S.t);
+    $('rPiSub').textContent = 'day ' + (c.d + 1) + ' · %H = ' + pad(c.h);
+    const r = reading(S);
+    $('rFace').textContent = r.h12 + ':' + pad(Math.floor(r.m));
+    let diff = (r.faceMin - mod(secOfDay, 43200) / 60) * 60;
+    diff = mod(diff + 21600, 43200) - 21600;
+    const rd = $('rDiff');
+    rd.textContent = fmtDiff(diff);
+    const live = S.mode === 'running' || S.mode === 'startup';
+    rd.className = 'big' + (live ? (Math.abs(diff) < 120 ? ' good' : ' bad') : '');
+    $('rDiffSub').textContent = live ? (Math.abs(diff) < 2 ? 'face matches the Pi' : diff < 0 ? 'face is behind' : 'face is ahead') : (DIFF_SUB[S.mode] || '');
+
+    [['min', ms, 'mMin', 'eMin'], ['hr', hs, 'mHr', 'eHr']].forEach(([m, st, sid, eid]) => {
+      const el = $(sid);
+      el.className = 'state' + (st[0] === 'dead' ? ' dead' : '');
+      el.textContent = '';
+      const dot = document.createElement('i'); dot.className = 'dot ' + st[0];
+      el.appendChild(dot);
+      el.appendChild(document.createTextNode(st[1]));
+      $(eid).textContent = N[m].ena + ' ' + (S.ena[m] ? 'LOW' : 'HIGH');
+    });
+
+    $('nowText').textContent = nowText();
+    const op = S.op;
+    const st = $('stackText');
+    st.textContent = '';
+    S.stack.forEach((s, i) => {
+      if (i) st.appendChild(document.createTextNode(' › '));
+      if (i === S.stack.length - 1) { const b = document.createElement('b'); b.textContent = s; st.appendChild(b); }
+      else st.appendChild(document.createTextNode(s));
+    });
+    let p = 0, ptxt = '';
+    if (op && op.kind === 'step' && isFinite(op.n)) { p = op.done / op.n; ptxt = 'step ' + op.done.toLocaleString('en-GB') + ' of ' + op.n.toLocaleString('en-GB'); }
+    else if (op && op.kind === 'step') { ptxt = S.ena[op.motor] ? op.done.toLocaleString('en-GB') + ' steps so far' : fmtBig(op.done) + ' pulses, disc not moving'; }
+    else if (op && op.kind === 'spin') { ptxt = '≈ ' + fmtBig(S.spinIters) + ' loop passes, no sleep'; }
+    else if (op && op.kind === 'sleep') { p = op.acc / op.dur; ptxt = 'sleep(' + op.dur + ')'; }
+    $('progFill').style.width = (Math.min(1, p) * 100).toFixed(1) + '%';
+    $('progText').textContent = ptxt;
+
+    WATCH.forEach(([k, f]) => {
+      const v = f();
+      if (lastWatch[k] !== v) {
+        const el = watchEls[k];
+        el.textContent = v;
+        if (lastWatch[k] !== undefined && !reduced) { el.classList.remove('chg'); void el.offsetWidth; el.classList.add('chg'); }
+        lastWatch[k] = v;
+      }
+    });
+    updateCode();
+    updateConsole();
+    updateTimeline();
+  }
+
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
+    last = now;
+    if (playing && S) SIM.advance(S, dt * speed);
+    if (S) render();
+    requestAnimationFrame(frame);
+  }
+
+  buildListing(false);
+  restart(true);
+  requestAnimationFrame(frame);
+})();
+</script>

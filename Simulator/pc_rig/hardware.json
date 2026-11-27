@@ -1,0 +1,22 @@
+{
+  "pins": {
+    "stepMin": 31,
+    "stepHr": 37,
+    "enaMin": 29,
+    "enaHr": 35,
+    "dirMin": 40,
+    "dirHr": 33,
+    "switchMin": 32,
+    "switchHr": 22
+  },
+  "motors": {
+    "min": {"steps_per_turn": 47087.1, "marks": 1, "mark_width": 600},
+    "hr": {"steps_per_turn": 45641.8, "marks": 12, "mark_width": 400}
+  },
+  "enable_level": "LOW",
+  "forward_level": "HIGH",
+  "floating_enable": "disabled",
+  "start": "11:58:30",
+  "speed": 60,
+  "hands": "12:00"
+}
