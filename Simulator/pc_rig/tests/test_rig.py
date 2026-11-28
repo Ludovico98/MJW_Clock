@@ -758,7 +758,7 @@ class AutoClockRigTest(unittest.TestCase):
         with open(script, "w", encoding="utf-8") as f:
             f.write(textwrap.dedent("""
                 import json, os, sys
-                keys = ("MJW_CLOCK_RUN_DIR", "MJW_CLOCK_STATE_DIR", "MJW_CLOCK_TIME_SYNC")
+                keys = ("MJW_CLOCK_RUN_DIR", "MJW_CLOCK_STATE_DIR", "MJW_CLOCK_TIME_SYNC", "MJW_CLOCK_LOCK")
                 with open(sys.argv[1], "w") as out:
                     json.dump({k: os.environ.get(k) for k in keys}, out)
             """))
@@ -775,7 +775,8 @@ class AutoClockRigTest(unittest.TestCase):
 
         seen = launch(os.path.join(folder, "a.json"), {})
         self.assertEqual(seen, {"MJW_CLOCK_RUN_DIR": run_dir, "MJW_CLOCK_STATE_DIR": state_dir,
-                                "MJW_CLOCK_TIME_SYNC": "assume"})
+                                "MJW_CLOCK_TIME_SYNC": "assume",
+                                "MJW_CLOCK_LOCK": os.path.join(s.session_dir, "clock", "lock")})
         seen = launch(os.path.join(folder, "b.json"),
                       {"MJW_CLOCK_TIME_SYNC": "never", "MJW_CLOCK_RUN_DIR": "/elsewhere"})
         self.assertEqual(seen["MJW_CLOCK_TIME_SYNC"], "never")  # an exported value survives

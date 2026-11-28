@@ -165,6 +165,7 @@ class Supervisor(object):
         clock_run, clock_state = clock_dirs(self.session.session_dir)
         env["MJW_CLOCK_RUN_DIR"] = clock_run  # auto_clock: always inside this session
         env["MJW_CLOCK_STATE_DIR"] = clock_state
+        env["MJW_CLOCK_LOCK"] = os.path.join(self.session.session_dir, "clock", "lock")
         env.setdefault("MJW_CLOCK_TIME_SYNC", "assume")  # export never/assume to choose
         kwargs = {}
         if os.name == "nt":  # Ctrl+C in the rig terminal must not reach the script directly

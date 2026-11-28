@@ -138,6 +138,63 @@ class ServiceTest(unittest.TestCase):
         self.assertOnTime(h)
         self.assertGreater(h.disc("hour").forward_steps, 10 * 60 * HR_TURN / 720)
 
+    def test_start_with_short_real_hour_turn_settles(self):
+        # The real hour disc is 0.3% shorter than settings.json says (the numbers are not measured
+        # yet). Each mark then comes a little early; start-up must not keep going round.
+        start = utc(2027, 6, 1, 15, 20)
+        real_turn = HR_TURN * (1 - 0.003)
+        h = self.harness(start, start + 1800, marks={"minute": 0, "hour": 3},
+                         hour_pos=3.5 * real_turn / 12, hour_turn=real_turn)
+        h.run()
+        self.assertEqual(h.service.state, clockd.RUNNING)
+        self.assertLess(h.disc("hour").forward_steps / real_turn, 1.5)  # at most one trip the long way
+        self.assertLess(abs(h.error("hour")), 1.0)
+
+    def test_start_hour_hand_just_ahead_waits_instead_of_a_full_turn(self):
+        start = utc(2027, 6, 1, 15, 59)  # the hour disc homes to the 4 o'clock mark: 1 min ahead
+        h = self.harness(start, start + 300, marks={"minute": 0, "hour": 3}, hour_pos=3.5 * HR_SPACING)
+        h.run()
+        self.assertEqual(h.service.state, clockd.RUNNING)
+        self.assertLess(h.disc("hour").forward_steps, 0.2 * HR_TURN)
+        self.assertOnTime(h)
+
+    def _resync_during_homing(self, hour_pos, trigger):
+        """Re-sync pressed at the exact step where trigger() holds, picked up by the next tick."""
+        start = utc(2027, 6, 1, 15, 40)
+        h = self.harness(start, start + 600, marks={"minute": 0, "hour": 2}, hour_pos=hour_pos)
+        svc = h.service
+        real_step = svc.driver.step
+        fired = []
+
+        def step(names, forward=True, hold=None):
+            edges = real_step(names, forward, hold)
+            if not fired and trigger(svc, names, forward, edges):
+                fired.append(h.clock.time())
+                h.send("resync")
+                svc._last_tick = None  # the once-a-second tick comes round right now
+            return edges
+
+        svc.driver.step = step
+        h.run()
+        self.assertTrue(fired)
+        return h
+
+    def test_resync_at_the_homing_edge_keeps_the_right_hour(self):
+        h = self._resync_during_homing(
+            2.5 * HR_SPACING,  # between the 2 and 3 o'clock marks: homing finds the 3
+            lambda svc, names, forward, edges: "hour" in edges and svc.driver.hands["hour"].pos is None)
+        self.assertEqual(h.service.state, clockd.RUNNING)
+        self.assertOnTime(h)
+        self.assertEqual(clockio.load_marks(h.sdir, h.settings)["hour"], 3)
+
+    def test_resync_right_after_backing_off_keeps_the_right_hour(self):
+        h = self._resync_during_homing(
+            2 * HR_SPACING + 50,  # inside the 2 o'clock mark: homing backs off first
+            lambda svc, names, forward, edges: names == ["hour"] and not forward
+            and not svc.driver.hands["hour"].prev_low)
+        self.assertEqual(h.service.state, clockd.RUNNING)
+        self.assertOnTime(h)
+
     def test_needs_reference_then_set_reference(self):
         start = utc(2027, 6, 1, 15, 20, 0)
         h = self.harness(start, start + 400, hour_pos=2.5 * HR_SPACING)
@@ -328,18 +385,24 @@ class ServiceTest(unittest.TestCase):
         self.assertNotIn(clockd.DST, seen["states"])
 
     def test_main_exit_codes(self):
-        def run_main(env_extra, args):
-            env = dict(os.environ)
-            env.pop("MJW_RIG_DIR", None)
-            env.update(env_extra)
-            code = "import sys, clockd; sys.exit(clockd.main(%r))" % (args,)
-            out = subprocess.run([sys.executable, "-c", code], cwd=APP_DIR, env=env,
-                                 capture_output=True, text=True, timeout=60)
-            return out
-
         with tempfile.TemporaryDirectory() as tmp:
+            stub = os.path.join(tmp, "stub")  # never the real RPi.GPIO, even if a check failed
+            os.makedirs(os.path.join(stub, "RPi"))
+            with open(os.path.join(stub, "RPi", "__init__.py"), "w", encoding="utf-8") as fh:
+                fh.write("raise SystemExit(99)  # reached the GPIO import\n")
+
+            def run_main(env_extra, args):
+                env = dict(os.environ)
+                env.pop("MJW_RIG_DIR", None)
+                env.update(env_extra)
+                env["PYTHONPATH"] = stub
+                code = "import sys, clockd; sys.exit(clockd.main(%r))" % (args,)
+                return subprocess.run([sys.executable, "-c", code], cwd=APP_DIR, env=env,
+                                      capture_output=True, text=True, timeout=60)
+
             rdir, sdir = os.path.join(tmp, "run"), os.path.join(tmp, "state")
-            dirs = {"MJW_CLOCK_RUN_DIR": rdir, "MJW_CLOCK_STATE_DIR": sdir}
+            lock_path = os.path.join(tmp, "mjw-clock.lock")
+            dirs = {"MJW_CLOCK_RUN_DIR": rdir, "MJW_CLOCK_STATE_DIR": sdir, "MJW_CLOCK_LOCK": lock_path}
             if not platform.machine().lower().startswith(("arm", "aarch64")):
                 out = run_main(dirs, [])
                 self.assertEqual(out.returncode, 2, out.stderr)
@@ -359,13 +422,17 @@ class ServiceTest(unittest.TestCase):
             good = os.path.join(tmp, "good.json")
             with open(clockio.SETTINGS_PATH, encoding="utf-8") as src, open(good, "w", encoding="utf-8") as dst:
                 json.dump(json.load(src), dst)
-            lock = clockio.acquire_lock(rdir)
+            lock = clockio.acquire_lock(lock_path)
             try:
                 out = run_main(rig, ["--settings", good])
+                self.assertEqual(out.returncode, 3, out.stderr)
+                self.assertIn("already running", out.stderr)
+                # a foreground run with another run folder is still locked out
+                other = dict(rig, MJW_CLOCK_RUN_DIR=os.path.join(tmp, "other-run"))
+                out = run_main(other, ["--settings", good])
+                self.assertEqual(out.returncode, 3, out.stderr)
             finally:
                 lock.close()
-            self.assertEqual(out.returncode, 3, out.stderr)
-            self.assertIn("already running", out.stderr)
 
 
 @unittest.skipUnless(hasattr(time, "tzset"), "time.tzset is not available")

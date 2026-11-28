@@ -115,6 +115,14 @@ class ClockctlTest(unittest.TestCase):
                 self.assertEqual(code, 2)
                 self.assertFalse(os.path.exists(os.path.join(self.rdir, clockio.COMMAND_FILE)))
 
+    def test_set_reference_refused_unless_needs_reference(self):
+        self.write_status(state="running")
+        code, text = self.run_ctl("set-reference", "--hour", "3", wait_s=0.2)
+        self.assertEqual(code, 3)
+        self.assertFalse(os.path.exists(os.path.join(self.rdir, clockio.COMMAND_FILE)))
+        self.assertIn("needs reference", text)
+        self.assertIn("marks.json", text)
+
     def test_set_reference_writes_fields(self):
         self.write_status(state="needs reference")
         code, _ = self.run_ctl("set-reference", "--hour", "3", wait_s=0.2)

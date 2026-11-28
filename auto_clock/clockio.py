@@ -17,10 +17,10 @@ import clocklogic
 HERE = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_PATH = os.path.join(HERE, "settings.json")
 DEFAULT_RUN_DIR = "/run/mjw-clock"
+DEFAULT_LOCK = "/run/lock/mjw-clock.lock"  # one lock for every copy, whatever its run folder
 
 STATUS_FILE = "status.json"
 COMMAND_FILE = "command.json"
-LOCK_FILE = "lock"
 MARKS_FILE = "marks.json"
 
 COMMANDS = ("resync", "stop", "start", "set-reference")
@@ -28,6 +28,7 @@ STALE_S = 10  # a status older than this (seconds) means the service is not runn
 
 ENV_RUN_DIR = "MJW_CLOCK_RUN_DIR"
 ENV_STATE_DIR = "MJW_CLOCK_STATE_DIR"
+ENV_LOCK = "MJW_CLOCK_LOCK"
 ENV_TIME_SYNC = "MJW_CLOCK_TIME_SYNC"
 ENV_RIG = "MJW_RIG_DIR"
 
@@ -45,6 +46,12 @@ def run_dir():
 def state_dir():
     """Where the saved mark reference lives (on the SD card, git-ignored)."""
     return os.environ.get(ENV_STATE_DIR) or os.path.join(HERE, "state")
+
+
+def lock_path():
+    """The single-copy lock shared by clockd.py and measure.py. It does not follow
+    MJW_CLOCK_RUN_DIR, so a foreground run and the service lock each other out."""
+    return os.environ.get(ENV_LOCK) or DEFAULT_LOCK
 
 
 # ----------------------------------------------------------------------------------------------
@@ -211,6 +218,16 @@ def load_marks(sdir, settings):
     return marks
 
 
+def forget_marks(sdir):
+    """Delete the saved mark reference (another program has moved the hands). True if one
+    was there."""
+    try:
+        os.remove(os.path.join(sdir, MARKS_FILE))
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def save_marks(sdir, marks):
     os.makedirs(sdir, exist_ok=True)
     data = {"minute": marks.get("minute"), "hour": marks.get("hour"), "saved": time.time()}
@@ -224,9 +241,13 @@ class AlreadyRunning(Exception):
     pass
 
 
-def acquire_lock(rdir):
-    """An exclusive lock on rdir/lock; keep the returned file open while running."""
-    path = os.path.join(rdir, LOCK_FILE)
+def acquire_lock(path=None):
+    """An exclusive lock on path (default lock_path()); keep the returned file open while
+    running. AlreadyRunning when another program holds it; OSError when it cannot be made."""
+    path = path or lock_path()
+    folder = os.path.dirname(os.path.abspath(path))
+    if not os.path.isdir(folder):
+        os.makedirs(folder, exist_ok=True)
     fh = open(path, "a+")
     try:
         try:

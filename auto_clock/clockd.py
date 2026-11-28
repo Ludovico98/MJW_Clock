@@ -36,6 +36,7 @@ EXIT_RUNNING = 3
 PIECE_S = 0.25  # longest single sleep while waiting, so commands and status stay responsive
 STATUS_EVERY_S = 1.0  # status writes and command checks, at most this often
 DST_WAIT_MINUTES = 5  # an hour hand waiting further ahead than this shows "waiting (DST)"
+START_WAIT_MINUTES = 2  # at start, a hand at most this far ahead waits instead of going round
 
 
 class HomingError(Exception):
@@ -124,23 +125,30 @@ class Driver(object):
             self.on_edge(hand)
         return [hand.hs.name for hand in edges]
 
-    def home(self, name, tick):
+    def home(self, name, tick, on_release=None):
         """Spec section 7, homing steps 1-2: back off a closed switch, then step forward to the
         next leading edge. Returns whether the switch was closed at the start. Leaves the hand
-        enabled and its position unknown (None): the caller decides which mark this is."""
+        enabled and its position unknown (None): the caller decides which mark this is.
+        on_release() runs the moment a closed switch opens (the hand is then just before the
+        mark it started on), before anything else can happen."""
         hand = self.hands[name]
         hs = hand.hs
         hand.pos = None
         self.enable(name, True)
         was_low = hand.switch_low()
         hand.prev_low = was_low
+        # tick() may raise Command (a restart of homing). It never runs between the step that
+        # opens the switch and on_release(), nor between the step that finds the edge and the
+        # return, so the caller can always record where the hand is before a command lands.
         backed = 0
         while hand.switch_low():
             if backed >= hs.release_limit_steps:
                 raise HomingError("%s switch stuck" % name)
+            tick()
             self.step([name], forward=False)
             backed += 1
-            tick()
+        if backed and on_release is not None:
+            on_release()
         limit = int(math.ceil(hs.steps_per_turn + self.settings.home_margin_steps))
         moved = 0
         while True:
@@ -148,9 +156,9 @@ class Driver(object):
                 raise HomingError("%s switch not found" % name)
             edges = self.step([name])
             moved += 1
-            tick()
             if name in edges:
                 return was_low
+            tick()
 
     def run_steps(self, counts, tick, seconds=None):
         """Step each hand counts[name] steps forward: at the fast pace (seconds None, all hands
@@ -341,13 +349,22 @@ class Clockd(object):
             hand.pos = None
         for name in ("minute", "hour"):
             hand = self.driver.hands[name]
-            was_low = self.driver.home(name, self.tick)
+
+            def released(name=name, hand=hand):
+                # Backed out of the saved mark: the hand is now just before it, so the mark
+                # behind it is saved - 1. Saved at once, so a homing restarted from here
+                # (Re-sync, SIGTERM, a power cut) still works out the right mark.
+                if hand.hs.marks_per_turn > 1 and saved[name] is not None:
+                    self._marks[name] = (saved[name] - 1) % hand.hs.marks_per_turn
+                    self._save_marks()
+
+            was_low = self.driver.home(name, self.tick, released)
             self.driver.enable(name, False)
             k = clocklogic.mark_at_start(hand.hs, was_low, saved[name])
             if k is not None:
                 hand.pos = k * clocklogic.mark_spacing(hand.hs)
             self._marks[name] = k
-        self._save_marks()
+            self._save_marks()  # at once: the hand now sits on mark k (spec section 7)
 
     def _reference(self):
         """A multi-mark disc without a saved reference: wait for clockctl.py set-reference."""
@@ -376,19 +393,19 @@ class Clockd(object):
                 return
 
     def _decisions(self, at_start=False):
-        """Step-or-wait for both hands at the current local time. At start a hand never waits
-        (homing stops on the next mark, so the hour hand starts up to an hour ahead): unless
-        it is only seconds ahead, it goes the long way (spec section 6)."""
+        """Step-or-wait for both hands at the current local time. at_start (the first decision
+        after homing): homing stops on the next mark, so the hour hand starts up to an hour
+        ahead; a hand more than START_WAIT_MINUTES ahead goes the long way instead of waiting
+        (spec section 6)."""
         tm = self.clock.localtime()
         decisions = {}
         for name, hand in self.driver.hands.items():
             hs = hand.hs
             target = clocklogic.target_pos(hs, clocklogic.hand_fraction(name, tm))
             decision = clocklogic.decide(hs, hand.pos, target)
-            if at_start and decision.action == "wait":
+            if at_start and decision.action == "wait" and decision.ahead_minutes > START_WAIT_MINUTES:
                 behind = (target - hand.pos) % hs.steps_per_turn
-                if clocklogic.needs_fast(hs, hs.steps_per_turn - behind, self.settings.catchup_seconds):
-                    decision = clocklogic.Decision("step", int(round(behind)), decision.ahead_minutes)
+                decision = clocklogic.Decision("step", int(round(behind)), decision.ahead_minutes)
             decisions[name] = decision
         return decisions
 
@@ -402,8 +419,10 @@ class Clockd(object):
         for name in self.driver.hands:
             self.driver.enable(name, True)
         self._set_state(MOVING)
-        while True:
-            counts, fast = self._steps(self._decisions(at_start=True))
+        first = True  # only the first decision may send a hand the long way: later leads come
+        while True:   # from switch checks, and going round again could repeat for ever
+            counts, fast = self._steps(self._decisions(at_start=first))
+            first = False
             if not fast:
                 return
             self.driver.run_steps(counts, self.tick)
@@ -499,10 +518,13 @@ def main(argv=None):
                          "MJW_CLOCK_RUN_DIR=/tmp/mjw-clock)\n" % (rdir, exc))
         return EXIT_SETTINGS
     try:
-        lock = clockio.acquire_lock(rdir)
+        lock = clockio.acquire_lock()
     except clockio.AlreadyRunning:
-        sys.stderr.write("clockd: already running\n")
+        sys.stderr.write("clockd: already running (another program holds %s)\n" % clockio.lock_path())
         return EXIT_RUNNING
+    except OSError as exc:
+        sys.stderr.write("clockd: cannot take the lock %s: %s\n" % (clockio.lock_path(), exc))
+        return EXIT_SETTINGS
     try:
         import RPi.GPIO as GPIO
         signal.signal(signal.SIGTERM, _interrupt)

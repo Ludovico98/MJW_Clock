@@ -16,7 +16,9 @@ Design: [`docs/superpowers/specs/2026-11-28-auto-clock-design.md`](../docs/super
    - **Fall back:** the hour hand waits one hour (the panel shows "Waiting for the clocks to go back").
 5. **Checks itself.** Every time a hand passes a switch mark, the position is corrected to that mark, so small slips never add up.
 
-Only this service drives the motors. The panel and `clockctl.py` talk to it through two small files in `/run/mjw-clock/`: `status.json` and `command.json`.
+Only this service drives the motors. The panel and `clockctl.py` talk to it through two small files in `/run/mjw-clock/`: `status.json` and `command.json`. A lock (`/run/lock/mjw-clock.lock`) stops a second copy of the service, or `measure.py`, from driving the motors at the same time.
+
+**The saved mark reference only stays right while nothing else moves the hands.** If someone turns the hands by hand, or the old clock (`clock9.py`) or `measure.py` moves them, the service cannot tell. The hour hand would then be off by whole hours. Section 5 explains the fix.
 
 ## 2. Files
 
@@ -49,7 +51,7 @@ cd auto_clock
 
 1. **Survey** (read-only): `bash probe.sh`. Keep the file it writes. It answers HANDOFF section 4, questions 2–7.
 2. **Stop the old clock.** Stop anything that starts `clock9.py` (the probe lists it). The old and the new program must never run together.
-3. **Measure the discs** and put the numbers in `settings.json` (section 6):
+3. **Measure the discs** and put the numbers in `settings.json` (section 6). `measure.py` moves the hands, so it deletes the saved mark reference itself:
    ```bash
    python3 measure.py edges --hand minute --steps 100000 --out minute.csv
    python3 measure.py edges --hand hour --steps 100000 --out hour.csv --marks 12
@@ -66,8 +68,8 @@ cd auto_clock
    MJW_CLOCK_RUN_DIR=/tmp/mjw-clock python3 clockctl.py set-reference --hour H   # H = the hour it points at
    MJW_CLOCK_RUN_DIR=/tmp/mjw-clock python3 clockctl.py status
    ```
-   Watch the hands reach the time and run for a while, then press Ctrl+C in window 1.
-5. **Install:** `sudo ./install.sh`. The service starts and reuses the reference saved in step 4. Read the "possible old clock autostart" list at the end and disable whatever it shows.
+   Watch the hands reach the time and run for a while, then press **Ctrl+C in window 1**.
+5. **Install:** `sudo ./install.sh`. It refuses while any clock program is still running (`clockd.py`, `clock9.py`, the old panel, `measure.py`), so stop the foreground run first. The service starts and reuses the reference saved in step 4. Read the "possible old clock autostart" list it prints and disable whatever it shows. Running `install.sh` again later (after an update, or a change to `settings.json`) restarts the service.
 6. **Reboot test:** `sudo reboot`. The hands should home and reach the time by themselves, and the panel should open at login.
 7. **Power-pull test:** pull the power for a minute and plug it back in. Same result.
 8. **Overnight:** leave it running. The next morning, check `journalctl -u mjw-clock --since yesterday` and the switch checks in `clockctl.py status`.
@@ -84,7 +86,7 @@ Nothing to do. The panel shows:
 
 Buttons:
 
-- **Re-sync:** homes both hands again and moves them to the current time. Use it if someone turned the hands or they look wrong.
+- **Re-sync:** homes both hands again and moves them to the current time. Use it if the hands look a little off. It cannot correct an hour hand that someone turned by whole hours; that needs the fix in section 5.
 - **Stop / Start:** Stop turns the motors off, for example for maintenance. Start homes again and carries on. Stop is not remembered: after a reboot or a power cut the clock always runs.
 
 Closing the panel does not affect the clock.
@@ -100,7 +102,15 @@ journalctl -u mjw-clock -f                 # the service log, live
 sudo systemctl restart mjw-clock
 ```
 
-**When to run `set-reference` again:** only if someone turned the hands by hand, or `state/marks.json` was deleted. The service then says `needs reference` and waits with the motors off.
+**If the hands were moved by anything other than the service** (turned by hand, the old clock `clock9.py`, the old Set Hour button), the saved mark reference no longer matches. The service cannot tell, so do this:
+
+```bash
+rm state/marks.json                          # forget the saved reference
+python3 clockctl.py resync                   # homes again, then says "needs reference"
+python3 clockctl.py set-reference --hour H   # H = the hour the parked hour hand points at
+```
+
+`clockctl.py set-reference` only works while the service says `needs reference`. Otherwise it refuses with exit code 3. `measure.py` deletes the reference by itself.
 
 For a foreground run (`MJW_CLOCK_RUN_DIR=/tmp/mjw-clock`), give `clockctl.py` the same `MJW_CLOCK_RUN_DIR`.
 
@@ -136,7 +146,14 @@ mv ~/MJW_Clock_old_icon/MJW_Clock_Control.desktop ~/Desktop/      # the old cont
 rm ~/.config/autostart/mjw-clock-panel.desktop                    # stop the new panel opening
 ```
 
-Then start the clock the old way (old icon → Run Clock). To go back to the new service: `sudo ./install.sh`.
+Then start the clock the old way (old icon → Run Clock).
+
+**To go back to the new service:**
+
+1. Stop the old clock and close the old panel.
+2. Delete the reference, because the old clock moved the hands: `rm auto_clock/state/marks.json`.
+3. Run `sudo ./install.sh`.
+4. When the service says `needs reference`, answer it with `clockctl.py set-reference --hour H`.
 
 ## 8. Testing on a PC
 
@@ -165,3 +182,5 @@ See `Simulator/pc_rig/README.md`, section "Automatic clock".
 | Problem: … switch not found | Homing went a full turn without the switch closing. | Check the switch and its wiring. It retries every 5 minutes. |
 | Problem: … switch stuck | The switch stays closed. | Check the switch. It retries every 5 minutes. |
 | Problem: settings.json: … | `settings.json` is wrong. | Fix the named key, then `sudo systemctl restart mjw-clock`. |
+| Journal: `clockd: already running` | Another copy of the service, a foreground `clockd.py` or `measure.py` holds `/run/lock/mjw-clock.lock`. | Stop the other program. |
+| The hour hand is off by whole hours, with switch checks "OK" | The hands were moved by something else. | Section 5: `rm state/marks.json`, resync, set-reference. |

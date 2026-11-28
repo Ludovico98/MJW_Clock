@@ -137,15 +137,20 @@ def main(argv=None):
     except ValueError as exc:
         sys.stderr.write("measure: %s\n" % exc)
         return EXIT_REFUSED
-    lock = None
     try:
-        os.makedirs(rdir, exist_ok=True)
-        lock = clockio.acquire_lock(rdir)
+        lock = clockio.acquire_lock()
     except clockio.AlreadyRunning:
-        sys.stderr.write("measure: the clock lock is held (is clockd running?)\n")
+        sys.stderr.write("measure: the clock lock %s is held: is clockd running? Stop it first.\n"
+                         % clockio.lock_path())
         return EXIT_REFUSED
-    except OSError:
-        pass  # no run folder (the service is not running) and none can be made: nothing to lock
+    except OSError as exc:
+        sys.stderr.write("measure: cannot take the clock lock %s: %s\n" % (clockio.lock_path(), exc))
+        return EXIT_REFUSED
+    if clockio.forget_marks(clockio.state_dir()):
+        sys.stderr.write("measure: this moves the hands, so the saved mark reference (%s) is deleted. "
+                         "When clockd runs again it will say 'needs reference': answer it with "
+                         "clockctl.py set-reference --hour H.\n"
+                         % os.path.join(clockio.state_dir(), clockio.MARKS_FILE))
     try:
         import RPi.GPIO as GPIO
         import clockd
@@ -161,8 +166,7 @@ def main(argv=None):
         finally:
             driver.cleanup()
     finally:
-        if lock is not None:
-            lock.close()
+        lock.close()
     return EXIT_OK
 
 

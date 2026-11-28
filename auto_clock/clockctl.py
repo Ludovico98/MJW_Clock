@@ -3,11 +3,12 @@
 
     python3 clockctl.py status
     python3 clockctl.py resync | stop | start
-    python3 clockctl.py set-reference --hour H     (H = the hour the parked hour hand points at)
+    python3 clockctl.py set-reference --hour H     (H = the hour the parked hour hand points at;
+                                                    only while the service says "needs reference")
 
 It only reads status.json and writes command.json; it never touches the motors. For a
 foreground run of clockd.py, set the same MJW_CLOCK_RUN_DIR (e.g. /tmp/mjw-clock).
-Exit codes: 0 OK, 1 the service is not running, 2 bad arguments.
+Exit codes: 0 OK, 1 the service is not running, 2 bad arguments, 3 the service would refuse it.
 """
 import argparse
 import os
@@ -19,6 +20,8 @@ import clockio
 EXIT_OK = 0
 EXIT_NOT_RUNNING = 1
 EXIT_USAGE = 2
+EXIT_REFUSED = 3
+NEEDS_REF = "needs reference"
 POLL_S = 0.2
 
 
@@ -63,10 +66,18 @@ def _status(rdir, out):
 
 
 def _send(rdir, cmd, fields, out, wait_s):
-    _, age = clockio.fresh_status(rdir, time.time())
+    status, age = clockio.fresh_status(rdir, time.time())
     if age is None:
         out.write("clock service not running (%s)\n" % rdir)
         return EXIT_NOT_RUNNING
+    if cmd == "set-reference" and status.get("state") != NEEDS_REF:
+        out.write("the service is '%s': set-reference only works while it says '%s'.\n"
+                  "If someone turned the hands by hand: delete %s, then run\n"
+                  "  clockctl.py resync\n"
+                  "and answer 'needs reference' with set-reference.\n"
+                  % (status.get("state"), NEEDS_REF,
+                     os.path.join(clockio.state_dir(), clockio.MARKS_FILE)))
+        return EXIT_REFUSED
     try:
         path = clockio.send_command(rdir, cmd, **fields)
     except OSError as exc:

@@ -19,13 +19,25 @@ class InstallTest(unittest.TestCase):
         self.home = os.path.join(self.root, "home", "pi")
         os.makedirs(os.path.join(self.home, "Desktop"))
 
-    def install(self, root=True):
+    def fake_pgrep(self, lines):
+        """A pgrep stand-in that reports these processes (none: exit 1, like pgrep)."""
+        path = os.path.join(self.root, "fake-pgrep")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\n")
+            for line in lines:
+                fh.write("echo '%s'\n" % line)
+            fh.write("exit %d\n" % (0 if lines else 1))
+        os.chmod(path, 0o755)
+        return path
+
+    def install(self, root=True, running=()):
         env = dict(os.environ)
         env.pop("SUDO_USER", None)
         env.pop("MJW_INSTALL_ROOT", None)
         if root:
             env["MJW_INSTALL_ROOT"] = self.root
         env["MJW_INSTALL_HOME"] = self.home
+        env["MJW_INSTALL_PGREP"] = self.fake_pgrep(list(running))
         result = subprocess.run(["bash", INSTALL], env=env, capture_output=True, text=True, timeout=60,
                                 stdin=subprocess.DEVNULL)
         return result
@@ -78,6 +90,37 @@ class InstallTest(unittest.TestCase):
         self.assertIn(line, report[1])
         self.assertNotIn("none found", report[1])
         self.assertEqual(self.read(rc), content)
+
+    def test_refuses_while_old_program_runs(self):
+        line = "4242 python3 /home/pi/MJW_Clock/Functioning scripts/clock9.py"
+        result = self.install(running=[line])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("still running", result.stdout + result.stderr)
+        self.assertIn(line, result.stdout + result.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "etc", "systemd", "system", "mjw-clock.service")))
+
+    def test_reports_more_autostart_places(self):
+        places = {
+            os.path.join(self.root, "etc", "xdg", "autostart", "old.desktop"):
+                "Exec=python3 /home/pi/MJW_Clock/Functioning scripts/skiphour.py\n",
+            os.path.join(self.root, "etc", "cron.d", "clock"):
+                "@reboot pi python3 /home/pi/MJW_Clock/Ludo Test Script/sethour.py 12\n",
+            os.path.join(self.root, "etc", "xdg", "lxsession", "LXDE-pi", "autostart"):
+                "@python3 /home/pi/MJW_Clock/Ludo Test Script/setmin.py 0\n",
+            os.path.join(self.home, ".bashrc"): "python3 ~/MJW_Clock/Functioning\\ scripts/clock9.py &\n",
+            os.path.join(self.home, ".profile"): "python3 ~/MJW_Clock/Ludo\\ Test\\ Script/UserInterface.py &\n",
+        }
+        for path, text in places.items():
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(text)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = result.stdout.split("== possible old clock autostart (not changed) ==", 1)[1]
+        for path, text in places.items():
+            with self.subTest(path=path):
+                self.assertIn(path, report)
+                self.assertIn(text.strip(), report)
 
     def test_reports_none_found(self):
         result = self.install()

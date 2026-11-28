@@ -106,7 +106,13 @@ The loop runs about once per second:
 
 **After an outage** (and at any start), the gap is usually large, so the hands cover it at the fast pace.
 
-**At start the hands never wait.** Homing always stops on the *next* mark, so after any start the hour hand can be up to an hour ahead. While the state is `moving to time`, a hand that is ahead by more than `catchup_seconds` goes the long way round at the fast pace (up to about 90 s), instead of waiting up to an hour with the wrong hour showing. Waiting only happens in `running`: for the autumn clock change and for small overshoots.
+**At start the hands do not wait long.** Homing always stops on the *next* mark, so after any start the hour hand can be up to an hour ahead.
+
+- On the **first decision after homing**, a hand that is more than 2 minutes ahead goes the long way round at the fast pace (up to about 90 s), instead of waiting up to an hour with the wrong hour showing.
+- A hand at most 2 minutes ahead waits.
+- Later decisions follow the normal rule. A lead left by switch checks during the trip, which happens when a disc's real turn differs a little from `steps_per_turn`, is waited out. It never sends the hand round again.
+
+Waiting for long only happens in `running`: for the autumn clock change and for small overshoots.
 
 ## 7. Homing, switch checks and the mark reference
 
@@ -185,7 +191,9 @@ Both can be overridden with `MJW_CLOCK_RUN_DIR` and `MJW_CLOCK_STATE_DIR`:
 - `stop` disables both motors and sets `stopped`.
 - `start` and `resync` both run the full startup from homing. This is because a stopped, disabled motor may have slipped.
 
-**Lock.** `clockd.py` takes an exclusive `flock` on `lock` in the runtime folder. A second copy exits with code 3 and a clear message.
+**Lock.** `clockd.py` and `measure.py` take an exclusive `flock` on `/run/lock/mjw-clock.lock` (`MJW_CLOCK_LOCK` overrides it, for the rig and tests). The lock does not follow the runtime folder, so a foreground run and the service lock each other out. A second copy of `clockd.py` exits with code 3 and a clear message.
+
+**Saving the reference while homing.** The service saves each hand's mark the moment homing finds it. If a closed switch was backed off, it also saves the mark behind the hand at the moment the switch opens. A homing interrupted at any step (Re-sync, SIGTERM, a power cut) then still works out the right mark.
 
 **Panel (`panel.py`):**
 
@@ -223,9 +231,10 @@ On SIGTERM, the service disables both motors, calls `GPIO.cleanup()` and exits 0
 
 **`install.sh`** (run with `sudo` on the Pi):
 
-1. Copies the unit to `/etc/systemd/system/`, then runs `daemon-reload` and `enable --now`. On a fresh install with a multi-mark disc, the service homes and waits in `needs reference` until `clockctl.py set-reference` is run.
-2. Installs the panel autostart entry and the desktop icon for user `pi`.
-3. Looks for any old clock autostart (crontab, `rc.local`, `~/.config/autostart`, the LXDE autostart file, other systemd units) and **lists** what it finds. It removes nothing; those are disabled by hand together on the Pi.
+0. **Refuses while a clock program is running** (`clock9.py`, `skiphour.py`, `sethour.py`, `setmin.py`, the old panel, `clockd.py`, `measure.py`), because it would drive the same motors. A running `mjw-clock` service is stopped first and started again in step 2, so an update takes effect.
+1. Looks for any old clock autostart and **lists** what it finds. It checks crontabs, `rc.local`, `/etc/cron.d`, `/etc/xdg/autostart`, the LXDE, labwc and wayfire autostart files, `~/.config/autostart`, `~/.bashrc`, `~/.profile` and other systemd units. It removes nothing; those are disabled by hand together on the Pi.
+2. Copies the unit to `/etc/systemd/system/`, then runs `daemon-reload`, `enable` and `restart`. On a fresh install with a multi-mark disc, the service homes and waits in `needs reference` until `clockctl.py set-reference` is run.
+3. Installs the panel autostart entry and the desktop icon for user `pi`.
 
 **Fallback to the old clock:** run `sudo systemctl disable --now mjw-clock`, then use the old desktop icon or `clock9.py`. `install.sh` moves the old desktop icon off the desktop into `/home/pi/MJW_Clock_old_icon/`, so staff cannot start `clock9.py` next to the service by accident. It does not delete the icon; the README explains how to put it back.
 

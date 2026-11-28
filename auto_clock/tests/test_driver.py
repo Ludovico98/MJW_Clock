@@ -48,7 +48,9 @@ class DriverTest(unittest.TestCase):
         self.assertLess(d.pos % 47087.1, 1)
         self.assertTrue(driver.hands["minute"].switch_low())
         self.assertIsNone(driver.hands["minute"].pos)
-        self.assertEqual(ticks.count, d.forward_steps + d.backward_steps)
+        # a tick after every step except the one that finds the edge: the caller records the
+        # mark before any command can land
+        self.assertEqual(ticks.count, d.forward_steps + d.backward_steps - 1)
         self.assertEqual(d.backward_steps, 0)
         self.assertFalse(self.gpio.enabled(self.settings.hands["hour"].enable))
 

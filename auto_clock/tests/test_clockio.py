@@ -167,14 +167,23 @@ class MarksTest(unittest.TestCase):
 class LockTest(unittest.TestCase):
     def test_lock_second_acquire_raises(self):
         with tempfile.TemporaryDirectory() as d:
-            first = clockio.acquire_lock(d)
+            path = os.path.join(d, "mjw-clock.lock")
+            first = clockio.acquire_lock(path)
             try:
                 with self.assertRaises(clockio.AlreadyRunning):
-                    clockio.acquire_lock(d)
+                    clockio.acquire_lock(path)
             finally:
                 first.close()
-            again = clockio.acquire_lock(d)  # free again once the holder closes it
+            again = clockio.acquire_lock(path)  # free again once the holder closes it
             again.close()
+
+    def test_lock_path_is_fixed_not_in_the_run_folder(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("MJW_CLOCK_LOCK", None)
+            os.environ["MJW_CLOCK_RUN_DIR"] = "/tmp/somewhere-else"
+            self.assertEqual(clockio.lock_path(), "/run/lock/mjw-clock.lock")
+            os.environ["MJW_CLOCK_LOCK"] = "/tmp/rig-session/clock/lock"
+            self.assertEqual(clockio.lock_path(), "/tmp/rig-session/clock/lock")
 
 
 class SettingsTest(unittest.TestCase):
