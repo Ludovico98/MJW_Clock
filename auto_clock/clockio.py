@@ -113,6 +113,27 @@ def status_age(status, now):
     return now - status["updated"]
 
 
+def fresh_status(rdir, now):
+    """(status, age) when the service wrote status.json in the last STALE_S seconds, judged by
+    its "updated" field or by the file's modification time, whichever is fresher; otherwise
+    (status or None, None). The file time lets a tool outside the PC rig (real time) talk to a
+    service on the rig's simulated clock; on the Pi both clocks are the same."""
+    status = read_status(rdir)
+    if status is None:
+        return None, None
+    ages = []
+    age = status_age(status, now)
+    if age is not None and -STALE_S <= age <= STALE_S:
+        ages.append(abs(age))
+    try:
+        file_age = time.time() - os.path.getmtime(os.path.join(rdir, STATUS_FILE))
+    except OSError:
+        file_age = None
+    if file_age is not None and -STALE_S <= file_age <= STALE_S:
+        ages.append(abs(file_age))
+    return status, (min(ages) if ages else None)
+
+
 def send_command(rdir, cmd, **fields):
     """Write command.json for the service. Never creates the folder: a missing folder means
     the service is not running."""

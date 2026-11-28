@@ -70,8 +70,8 @@ def _refusal(rdir):
     problem = clockio.gpio_guard()
     if problem:
         return problem
-    age = clockio.status_age(clockio.read_status(rdir), time.time())
-    if age is not None and age <= clockio.STALE_S:
+    _, age = clockio.fresh_status(rdir, time.time())
+    if age is not None:
         return "clockd service is running; stop it first: sudo systemctl stop mjw-clock"
     return None
 

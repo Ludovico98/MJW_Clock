@@ -43,10 +43,31 @@ class ClockctlTest(unittest.TestCase):
 
     def test_status_stale_exit_1(self):
         self.write_status(age=30)
+        old = time.time() - 30
+        os.utime(os.path.join(self.rdir, clockio.STATUS_FILE), (old, old))
         code, text = self.run_ctl("status")
         self.assertEqual(code, 1)
         self.assertIn("clock service not running", text)
         os.remove(os.path.join(self.rdir, clockio.STATUS_FILE))
+        code, text = self.run_ctl("status")
+        self.assertEqual(code, 1)
+        self.assertIn("clock service not running", text)
+
+    def test_status_on_another_clock_uses_the_file_time(self):
+        for age in (13 * 3600, -13 * 3600):  # the PC rig's simulated clock, 13 h behind or ahead
+            with self.subTest(age=age):
+                self.write_status(age=age)
+                code, text = self.run_ctl("status")
+                self.assertEqual(code, 0, text)
+                self.assertIn("state: running", text)
+                code, text = self.run_ctl("stop", wait_s=0.2)
+                self.assertEqual(code, 0, text)
+                clockio.take_command(self.rdir)
+
+    def test_future_status_with_old_file_is_not_running(self):
+        self.write_status(age=-13 * 3600)
+        old = time.time() - 60
+        os.utime(os.path.join(self.rdir, clockio.STATUS_FILE), (old, old))
         code, text = self.run_ctl("status")
         self.assertEqual(code, 1)
         self.assertIn("clock service not running", text)

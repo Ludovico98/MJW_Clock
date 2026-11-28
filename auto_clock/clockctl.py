@@ -44,20 +44,12 @@ def _check_text(check):
     return "%s steps, at %s" % (check.get("gap_steps"), when_text)
 
 
-def _fresh_status(rdir):
-    status = clockio.read_status(rdir)
-    age = clockio.status_age(status, time.time())
-    if age is None or age > clockio.STALE_S:
-        return None, age
-    return status, age
-
-
 def _status(rdir, out):
-    status, age = _fresh_status(rdir)
-    if status is None:
+    status, age = clockio.fresh_status(rdir, time.time())
+    if age is None:
         out.write("clock service not running (%s)\n" % rdir)
-        if age is not None:
-            out.write("last status: %s, %d s ago\n" % (clockio.read_status(rdir).get("state"), age))
+        if status is not None:
+            out.write("last status: %s\n" % status.get("state"))
         return EXIT_NOT_RUNNING
     checks = status.get("last_check") or {}
     out.write("state: %s\n" % status.get("state"))
@@ -71,8 +63,8 @@ def _status(rdir, out):
 
 
 def _send(rdir, cmd, fields, out, wait_s):
-    status, _ = _fresh_status(rdir)
-    if status is None:
+    _, age = clockio.fresh_status(rdir, time.time())
+    if age is None:
         out.write("clock service not running (%s)\n" % rdir)
         return EXIT_NOT_RUNNING
     try:

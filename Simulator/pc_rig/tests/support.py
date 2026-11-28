@@ -26,7 +26,7 @@ TEST_HARDWARE = {
 }
 
 
-def make_session(testcase, speed=1.0, hands_minutes=HANDS_NOON, **hardware_changes):
+def make_session(testcase, speed=1.0, hands_minutes=HANDS_NOON, start_v=START_V, **hardware_changes):
     """A new session in a temp folder, on TEST_HARDWARE with any top-level keys changed.
     The folder and the session are cleaned up when testcase ends."""
     folder = tempfile.mkdtemp(prefix="rigcore-test-")
@@ -35,6 +35,6 @@ def make_session(testcase, speed=1.0, hands_minutes=HANDS_NOON, **hardware_chang
     with open(fixture, "w", encoding="utf-8") as f:
         json.dump(dict(TEST_HARDWARE, **hardware_changes), f)
     hw = rigcore.Hardware.load(fixture)
-    s = rigcore.Session.create(os.path.join(folder, "session"), hw, START_V, speed, hands_minutes)
+    s = rigcore.Session.create(os.path.join(folder, "session"), hw, start_v, speed, hands_minutes)
     testcase.addCleanup(s.close)
     return s

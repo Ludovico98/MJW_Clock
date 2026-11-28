@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -60,6 +61,29 @@ class JsonFileTest(unittest.TestCase):
         self.assertIsNone(clockio.status_age({"updated": "x"}, 112))
         self.assertIsNone(clockio.status_age({"updated": True}, 112))
         self.assertIsNone(clockio.read_status(os.path.join(self.dir, "nowhere")))
+
+
+class FreshStatusTest(unittest.TestCase):
+    def test_fresh_status_by_field_or_file_time(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(clockio.fresh_status(d, time.time()), (None, None))
+            now = time.time()
+            clockio.write_status(d, {"state": "running", "updated": now - 2})
+            status, age = clockio.fresh_status(d, now)
+            self.assertEqual(status["state"], "running")
+            self.assertLess(age, 3)
+            # a service on the rig's simulated clock, 13 h ahead: the file time decides
+            clockio.write_status(d, {"state": "running", "updated": now + 13 * 3600})
+            status, age = clockio.fresh_status(d, time.time())
+            self.assertIsNotNone(status)
+            self.assertLess(age, 3)
+            # both old: not running
+            clockio.write_status(d, {"state": "running", "updated": now - 30})
+            path = os.path.join(d, clockio.STATUS_FILE)
+            os.utime(path, (now - 30, now - 30))
+            status, age = clockio.fresh_status(d, now)
+            self.assertEqual(status["state"], "running")
+            self.assertIsNone(age)
 
 
 class CommandTest(unittest.TestCase):

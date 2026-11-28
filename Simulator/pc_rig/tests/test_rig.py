@@ -728,3 +728,128 @@ class MainTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AutoClockRigTest(unittest.TestCase):
+    """The rig's support for auto_clock: script names, environment, seeded reference, CLI."""
+
+    def test_clock_scripts_known(self):
+        self.assertEqual(rig._script_key("clockd"), "clockd")
+        self.assertEqual(rig._script_key("autopanel"), "autopanel")
+        self.assertEqual(rig._script_key(os.path.join(rig.PROJECT_ROOT, "auto_clock", "clockd.py")), "clockd")
+        for key in ("clockd", "autopanel"):
+            self.assertTrue(os.path.isfile(rig.resolve_script(rig.SCRIPTS[key])), key)
+        help_text = rig.build_parser().format_help()
+        for name in ("clockd", "autopanel", "auto"):
+            self.assertIn(name, help_text)
+
+    def test_clock_dirs(self):
+        base = os.path.join("x", "session")
+        self.assertEqual(rig.clock_dirs(base), (os.path.join(base, "clock", "run"),
+                                                os.path.join(base, "clock", "state")))
+
+    def test_launch_sets_clock_env(self):
+        s = make_session(self, speed=100.0)
+        sup = rig.Supervisor(s, quiet=True)
+        self.addCleanup(sup.stop_all, 1.0)
+        folder = tempfile.mkdtemp(prefix="rig-env-")
+        self.addCleanup(shutil.rmtree, folder)
+        script = os.path.join(folder, "env.py")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(textwrap.dedent("""
+                import json, os, sys
+                keys = ("MJW_CLOCK_RUN_DIR", "MJW_CLOCK_STATE_DIR", "MJW_CLOCK_TIME_SYNC")
+                with open(sys.argv[1], "w") as out:
+                    json.dump({k: os.environ.get(k) for k in keys}, out)
+            """))
+        run_dir, state_dir = rig.clock_dirs(s.session_dir)
+
+        def launch(out, env):
+            with mock.patch.dict(os.environ, env):
+                if "MJW_CLOCK_TIME_SYNC" not in env:
+                    os.environ.pop("MJW_CLOCK_TIME_SYNC", None)
+                proc = sup.launch(script, [out])
+            self.assertEqual(proc.wait(30), 0)
+            with open(out, encoding="utf-8") as f:
+                return json.load(f)
+
+        seen = launch(os.path.join(folder, "a.json"), {})
+        self.assertEqual(seen, {"MJW_CLOCK_RUN_DIR": run_dir, "MJW_CLOCK_STATE_DIR": state_dir,
+                                "MJW_CLOCK_TIME_SYNC": "assume"})
+        seen = launch(os.path.join(folder, "b.json"),
+                      {"MJW_CLOCK_TIME_SYNC": "never", "MJW_CLOCK_RUN_DIR": "/elsewhere"})
+        self.assertEqual(seen["MJW_CLOCK_TIME_SYNC"], "never")  # an exported value survives
+        self.assertEqual(seen["MJW_CLOCK_RUN_DIR"], run_dir)  # the folders are always the session's
+
+    def test_seed_clock_reference(self):
+        s = make_session(self, hands_minutes=150.0)  # 2:30: the hour disc halfway between marks 2 and 3
+        folder = tempfile.mkdtemp(prefix="rig-seed-")
+        self.addCleanup(shutil.rmtree, folder)
+        state_dir = os.path.join(folder, "state")
+        marks = rig.seed_clock_reference(s, state_dir)
+        self.assertEqual((marks["minute"], marks["hour"]), (0, 2))
+        with open(os.path.join(state_dir, "marks.json"), encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertEqual((saved["minute"], saved["hour"]), (0, 2))
+        self.assertIn("saved", saved)
+
+    def test_date_option(self):
+        args, _ = rig.build_parser().parse_known_args(["--date", "2027-10-31"])
+        self.assertEqual(args.date, "2027-10-31")
+        args, _ = rig.build_parser().parse_known_args(["--no-clock-reference"])
+        self.assertTrue(args.no_clock_reference)
+        run = tempfile.mkdtemp(prefix="rig-run-")
+        self.addCleanup(shutil.rmtree, run)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
+                mock.patch.object(rig.Supervisor, "launch", side_effect=AssertionError("launched")):
+            code = rig.main(["clockd", "--date", "2027-13-01", "--no-browser", "--run-dir", run])
+        self.assertEqual(code, 2)
+        self.assertIn("2027-13-01", out.getvalue())
+        self.assertEqual(os.listdir(run), [])
+
+    def test_auto_launches_clockd_then_panel_and_seeds(self):
+        run = tempfile.mkdtemp(prefix="rig-run-")
+        self.addCleanup(shutil.rmtree, run)
+        names = [n for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n)]
+        saved = {n: signal.getsignal(getattr(signal, n)) for n in names}
+        self.addCleanup(lambda: [signal.signal(getattr(signal, n), h) for n, h in saved.items()])
+        launched = []
+
+        def fake_launch(sup, script, args=()):
+            launched.append((sup.session.session_dir, script))
+            if len(launched) == 2:
+                raise KeyboardInterrupt
+
+        out = io.StringIO()
+        with mock.patch.object(rig.Supervisor, "launch", fake_launch), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = rig.main(["auto", "--no-browser", "--port", str(free_port()), "--run-dir", run])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertEqual([os.path.basename(script) for _, script in launched], ["clockd.py", "panel.py"])
+        session_dir = launched[0][0]
+        run_dir, state_dir = rig.clock_dirs(session_dir)
+        self.assertTrue(os.path.isfile(os.path.join(state_dir, "marks.json")))
+        self.assertIn("clockctl: MJW_CLOCK_RUN_DIR=%s python3 auto_clock/clockctl.py status" % run_dir,
+                      out.getvalue())
+
+    def test_no_clock_reference_skips_seeding(self):
+        run = tempfile.mkdtemp(prefix="rig-run-")
+        self.addCleanup(shutil.rmtree, run)
+        launched = []
+
+        def fake_launch(sup, script, args=()):
+            launched.append(sup.session.session_dir)
+            raise KeyboardInterrupt
+
+        names = [n for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n)]
+        saved = {n: signal.getsignal(getattr(signal, n)) for n in names}
+        self.addCleanup(lambda: [signal.signal(getattr(signal, n), h) for n, h in saved.items()])
+        out = io.StringIO()
+        with mock.patch.object(rig.Supervisor, "launch", fake_launch), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = rig.main(["clockd", "--no-clock-reference", "--no-browser", "--port", str(free_port()),
+                             "--run-dir", run])
+        self.assertEqual(code, 0, out.getvalue())
+        _, state_dir = rig.clock_dirs(launched[0])
+        self.assertFalse(os.path.exists(os.path.join(state_dir, "marks.json")))

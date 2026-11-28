@@ -4,6 +4,8 @@
     python Simulator/pc_rig/rig.py "Functioning scripts/clock9.py"
     python Simulator/pc_rig/rig.py --start 11:58 --speed 60 --hands 12:00
     python Simulator/pc_rig/rig.py --no-browser --port 8800
+    python Simulator/pc_rig/rig.py auto                     # auto_clock: service + new panel
+    python Simulator/pc_rig/rig.py clockd --date 2027-10-31 --start 0:50
 
 Python 3.7+ standard library only.
 """
@@ -49,7 +51,11 @@ SCRIPTS = {
     "panel": "Ludo Test Script/UserInterface.py",
     "clock9": "Functioning scripts/clock9.py",
     "skiphour": "Functioning scripts/skiphour.py",
+    "clockd": "auto_clock/clockd.py",
+    "autopanel": "auto_clock/panel.py",
 }
+AUTO = ("clockd", "autopanel")  # "rig.py auto": the automatic clock's service and its panel
+PANELS = ("panel", "autopanel")  # need customtkinter
 
 LIMIT_WINDOW_R = 0.5  # real seconds between speed decisions
 LIMIT_HIGH = 0.02  # lost / simulated time above this: slow down
@@ -84,10 +90,44 @@ def start_epoch(text, today=None):
     return time.mktime((day.year, day.month, day.day, h, m, s, 0, 0, -1))
 
 
+def parse_date(text):
+    """"YYYY-MM-DD" -> datetime.date; ValueError otherwise."""
+    try:
+        return datetime.datetime.strptime(str(text).strip(), "%Y-%m-%d").date()
+    except ValueError:
+        raise ValueError("--date must be a date YYYY-MM-DD: %r" % (text,))
+
+
 def hands_to_minutes(text):
     """Hands reading ("9:37", 12-hour) -> minutes past 12:00."""
     h, m, s = parse_time(text)
     return (h % 12) * 60 + m + s / 60.0
+
+
+# ---- auto_clock ----------------------------------------------------------------------------
+
+def clock_dirs(session_dir):
+    """(run folder, state folder) that auto_clock uses inside a session."""
+    return os.path.join(session_dir, "clock", "run"), os.path.join(session_dir, "clock", "state")
+
+
+def seed_clock_reference(session, state_dir):
+    """Write auto_clock's saved mark reference (marks.json) from the simulated discs: for each
+    disc, the mark at or just behind it. Then clockd starts without set-reference, as it would
+    on a Pi that has been running before."""
+    marks = {}
+    for rig_name, name in (("min", "minute"), ("hr", "hour")):
+        spec = session.hw.motors[rig_name]
+        pos = session.motor(rig_name)["pos"]
+        marks[name] = int(pos // (spec.steps_per_turn / spec.marks)) % spec.marks
+    marks["saved"] = time.time()
+    os.makedirs(state_dir, exist_ok=True)
+    path = os.path.join(state_dir, "marks.json")
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(marks, f, indent=2, sort_keys=True)
+        f.write("\n")
+    os.replace(path + ".tmp", path)
+    return marks
 
 
 # ---- Supervisor ---------------------------------------------------------------------------
@@ -122,6 +162,10 @@ class Supervisor(object):
         path = self.resolve(script)
         env = dict(os.environ)
         env[rigrun.ENV_SESSION] = self.session.session_dir
+        clock_run, clock_state = clock_dirs(self.session.session_dir)
+        env["MJW_CLOCK_RUN_DIR"] = clock_run  # auto_clock: always inside this session
+        env["MJW_CLOCK_STATE_DIR"] = clock_state
+        env.setdefault("MJW_CLOCK_TIME_SYNC", "assume")  # export never/assume to choose
         kwargs = {}
         if os.name == "nt":  # Ctrl+C in the rig terminal must not reach the script directly
             kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
@@ -687,11 +731,15 @@ def build_parser():
     p = argparse.ArgumentParser(
         prog="rig.py", description="Run the MJW clock scripts against a simulated clock.",
         epilog="Arguments after the script that rig.py does not know go to the script.")
-    p.add_argument("script", nargs="?", help="script to run (path, or panel / clock9 / skiphour); "
+    p.add_argument("script", nargs="?", help="script to run: a path, or panel / clock9 / skiphour, "
+                   "or clockd / autopanel (auto_clock), or auto (clockd and autopanel together); "
                    "default: the control panel")
     p.add_argument("--start", help="simulated start time H:MM[:SS] (default: hardware.json)")
     p.add_argument("--speed", type=float, help="simulated seconds per real second (default: hardware.json)")
     p.add_argument("--hands", help="hands reading at the start, e.g. 12:00 (default: hardware.json)")
+    p.add_argument("--date", help="simulated date YYYY-MM-DD (default: today)")
+    p.add_argument("--no-clock-reference", action="store_true",
+                   help="clockd: start without a saved mark reference (it then needs set-reference)")
     p.add_argument("--port", type=int, default=DEFAULT_PORT, help="live page port (default %(default)s)")
     p.add_argument("--no-browser", action="store_true", help="do not open the live page")
     p.add_argument("--hardware", default=rigcore.DEFAULT_HARDWARE_PATH, help="hardware.json to use")
@@ -714,13 +762,16 @@ def _touch(path):
 def main(argv=None):
     args, script_args = build_parser().parse_known_args(argv)
     script = args.script or SCRIPTS["panel"]
-    if _script_key(script) == "panel" and _customtkinter_missing():
+    names = list(AUTO) if script == "auto" else [script]
+    keys = [_script_key(name) for name in names]
+    if any(key in PANELS for key in keys) and _customtkinter_missing():
         sys.stdout.write(install_help())
         return 1
-    script = resolve_script(SCRIPTS.get(script, script))
-    if not os.path.isfile(script):
-        sys.stderr.write("rig.py: no such script: %s\n" % script)
-        return 2
+    scripts = [resolve_script(SCRIPTS.get(name, name)) for name in names]
+    for path in scripts:
+        if not os.path.isfile(path):
+            sys.stderr.write("rig.py: no such script: %s\n" % path)
+            return 2
     try:
         hw = rigcore.Hardware.load(args.hardware)
         start = args.start or hw.start
@@ -728,7 +779,8 @@ def main(argv=None):
         speed = args.speed if args.speed is not None else hw.speed
         if not math.isfinite(speed) or not 0 < speed <= MAX_SPEED:
             raise ValueError("--speed must be above 0 and at most %g" % MAX_SPEED)
-        start_v, hands_minutes = start_epoch(start), hands_to_minutes(hands)
+        day = parse_date(args.date) if args.date else None
+        start_v, hands_minutes = start_epoch(start, day), hands_to_minutes(hands)
     except (OSError, ValueError, KeyError) as exc:
         sys.stderr.write("rig.py: %s\n" % exc)
         return 2
@@ -753,6 +805,11 @@ def main(argv=None):
     serving.start()
     url = "http://127.0.0.1:%d/" % port
     sys.stdout.write("MJW clock test rig: %s  (session %s)\nCtrl+C stops everything.\n" % (url, session_dir))
+    if "clockd" in keys:
+        clock_run, clock_state = clock_dirs(session_dir)
+        if not args.no_clock_reference:
+            seed_clock_reference(session, clock_state)
+        sys.stdout.write("clockctl: MJW_CLOCK_RUN_DIR=%s python3 auto_clock/clockctl.py status\n" % clock_run)
     sys.stdout.flush()
     for name in ("SIGTERM", "SIGHUP"):  # stop the rig the same way as Ctrl+C (SIGHUP: terminal closed)
         try:
@@ -769,7 +826,8 @@ def main(argv=None):
                 webbrowser.open(url)
             except Exception:
                 pass
-        supervisor.launch(script, script_args)
+        for path in scripts:
+            supervisor.launch(path, script_args if len(scripts) == 1 else ())
         while True:
             now = time.monotonic()
             if now - last_alive >= ALIVE_EVERY_S:
