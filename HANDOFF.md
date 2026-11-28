@@ -243,3 +243,66 @@ Push first, with Ludovico's go-ahead, or copy the folder across.
   - The real mark count is measured on the Pi (spec section 13).
 - **Next:** Ludovico reviews the spec, then the implementation plan (writing-plans), then the build and rig tests, then the Pi.
 - **Plan written (28 Nov 2026):** [`docs/superpowers/plans/2026-11-28-auto-clock.md`](docs/superpowers/plans/2026-11-28-auto-clock.md). It has 9 tasks: logic, file helpers, driver, state machine, `clockctl`, panel, probe and measure, installer and README, rig integration and end-to-end tests. It is waiting for Ludovico's review and choice of execution method. Not committed. The spec also gained `clockio.py` and the move of the old desktop icon (spec sections 4 and 10).
+
+## 13. Automatic clock: built (28 Nov 2026, night)
+
+Sections 10–12 are now history; this section replaces their status lines.
+
+- **Where:** branch **`auto-clock`** on GitHub. `main` is untouched. On another machine: `git fetch && git checkout auto-clock`.
+- **What the branch adds over `main`:**
+  - `8cec93f`: the PC test rig (sections 8–9).
+  - `256ca2c`: **Ludovico's uncommitted `Ludo Test Script/` edits from 22 Nov 2025**, committed as they were (`clock_state.py`, `clock_constants.py`, and the changes to `UserInterface.py`, `clock_controller.py`, `sethour.py`, `setmin.py`). This is a separate commit; revert it if those edits should not be on GitHub.
+  - `553444e`: the spec and plan.
+  - Nine task commits and `81d1c12`, which holds the fixes from the final review.
+- **What was built:** `auto_clock/`, a systemd service (`clockd.py`) that keeps the hands on local time 24/7, plus:
+  - the status-only panel (`panel.py`);
+  - the SSH tool (`clockctl.py`);
+  - the Pi survey (`probe.sh`);
+  - disc measurement (`measure.py`);
+  - `install.sh` and a README.
+
+  **Read [`auto_clock/README.md`](auto_clock/README.md) first.** `Functioning scripts/` and `Ludo Test Script/` are unchanged and remain the fallback.
+- **Tests:** `auto_clock` 98 and the PC rig 132, all passing. The rig count includes 8 end-to-end scenarios that run the real `clockd.py`: cold start, restart, no reference, never synced, jammed switch, second copy, and both daylight-saving nights.
+  ```
+  python3 -W error -m unittest discover -s auto_clock/tests -t auto_clock -v
+  python3 -W error -m unittest discover -s Simulator/pc_rig/tests -t Simulator/pc_rig -v
+  ```
+  Try it on a PC: `python3 Simulator/pc_rig/rig.py auto`.
+- **Final review** by a fresh reviewer found 0 critical and 5 important issues. All are fixed, each with a regression test:
+  - the start-up long-way rule could loop for ever;
+  - a command at one particular homing step could leave the hour hand 1 h off;
+  - two programs could drive the motors at once;
+  - `marks.json` went stale after the old clock had moved the hands;
+  - the `set-reference` procedure in the docs did not work.
+- **The spec was changed during the build. Ludovico should OK these changes:**
+  - §6: at start, a hand more than 2 minutes ahead goes the long way, on the first decision only;
+  - §9: the lock is `/run/lock/mjw-clock.lock`, and the hand's mark is saved the moment homing finds it;
+  - §10: `install.sh` refuses while any clock program runs, and restarts the service.
+- **Not verified yet:**
+  - anything on the real Pi;
+  - the `settings.json` numbers, which are still the rig's defaults;
+  - Windows (the end-to-end tests need `time.tzset`, so they skip there);
+  - whether the panel opens at login on newer Raspberry Pi OS desktops (Wayland).
+- **Pi day:** follow `auto_clock/README.md` §3 in order. Connect over SSH (section 11). Check `git status` on the Pi before `git checkout auto-clock`. Then:
+  1. `probe.sh`;
+  2. stop the old clock;
+  3. `measure.py` (edges for both hands, then jog);
+  4. put the numbers into `settings.json` and the rig's `hardware.json`;
+  5. foreground `clockd.py` with `set-reference`;
+  6. `sudo ./install.sh`;
+  7. a reboot test, then a power-pull test, then leave it overnight.
+- **Watch for on Pi day:**
+  - **Switch chatter.** There is no debounce yet. Look for extra edges or a small `spacing_min` in the `measure.py edges` output.
+  - **Hands moved by anything other than the service** (by hand, `clock9.py`, the old Set Hour button). Then run `rm auto_clock/state/marks.json`, `clockctl.py resync` and `clockctl.py set-reference --hour H`.
+- **Deferred minor findings from the review** (not fixed):
+  - settings errors never reach the panel (they are in the journal);
+  - invalid or duplicate pins exit 1 instead of 2;
+  - a `time_zone` typo silently means UTC;
+  - `marks.json` does not record `marks_per_turn`;
+  - an exception in the panel's refresh would stop its updates;
+  - `sudo clockctl.py …` writes a command the service cannot read;
+  - no switch debounce;
+  - `time_synced` can block up to 20 s;
+  - "waiting (DST)" shows for any hour-hand lead over 5 min;
+  - the rig's daylight-saving tests have a small margin before the change.
+- **Housekeeping:** `.superpowers/sdd/2026-11-27-pc-test-rig/` (the rig build's scratch folder, git-ignored) can be deleted.
