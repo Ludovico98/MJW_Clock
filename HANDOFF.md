@@ -146,3 +146,100 @@ A rig to run the real scripts unmodified on a Windows or Linux PC against a simu
 - **Left:** fake `RPi.GPIO`, `rigrun.py`, `rig.py`, the live page, the README and the final review.
 - **Status, decisions and next steps:** [`docs/superpowers/reports/2026-11-27-pc-test-rig-status.md`](docs/superpowers/reports/2026-11-27-pc-test-rig-status.md).
 - **Separate from the rig:** `Simulator/mjw-clock-sim.html` is a browser page that replays a copy of `clock9.py`'s logic.
+
+
+## 8. PC test rig: built (27 Nov 2026)
+
+The rig from section 7 is built and usable: `Simulator/pc_rig/` (fake `RPi.GPIO`, simulated time, `rig.py`, live page, README). Section 7 above is out of date; this one replaces it.
+
+- **Start it:** `python3 Simulator/pc_rig/rig.py` (Windows: `py Simulator/pc_rig/rig.py`). The page is at `http://127.0.0.1:8777/`. Setup and options: `Simulator/pc_rig/README.md`.
+- **Tests:** 99 pass (`python3 -W error -m unittest discover -s Simulator/pc_rig/tests -t Simulator/pc_rig -v`).
+- **Checked:** the control panel under a virtual display on Linux: Run Clock starts `clock9.py`, Set Minute starts `setmin.py` and moves the minute disc.
+- **Not verified:** Windows (never run). A browser session clicking the page controls. Anything on the real Pi or its timing.
+- **Working copy:** the rig runs the scripts as they are in the folder, including the uncommitted local edits in `Ludo Test Script/`.
+- **Next:** after the Pi measurements on 28 Nov, edit `Simulator/pc_rig/hardware.json`.
+- **Nothing is committed.**
+
+## 9. PC test rig: final review and fixes (27 Nov 2026, evening)
+
+Section 8 still holds, with these updates:
+
+- **Tests:** 117 pass (was 99).
+- **Fixed after the whole-rig review:**
+  - `rig.py clock9`, `rig.py skiphour` and `rig.py panel` now work.
+  - If the rig dies by any means (closed terminal, kill, crash), its scripts stop within about 10 s.
+  - `clock_state.json`, which the panel scripts write next to themselves, is redirected into the rig's session folder, so a simulation never leaves hand positions in `Ludo Test Script/`. A test run before this fix had created one there; it was moved out.
+  - `/api/source` refuses network and drive paths before touching the file system (this mattered on Windows).
+  - Smaller fixes, including: script output shows in the terminal again, switch callbacks still fire after the Pi time is set back, and short stalls at high speed now count as lost time.
+- **Still not verified:** Windows. Run the test suite and one `rig.py` session on the Windows PC before relying on it there.
+- **Nothing is committed.**
+
+## 10. Automatic clock: design decisions (28 Nov 2026, brainstorming, no code yet)
+
+**Goal (Ludovico):** nobody should need to touch the software. The clock runs 24/7, works out the time and the hand positions by itself, recovers after a power cut, and follows daylight saving. Remove the manual Set Hour / Set Minute inputs.
+
+**Decided:**
+
+- **Overnight park removed.** The hands show the correct time around the clock, not only 12:00–23:45.
+- **Approach A was chosen** from three options (B: patch the existing scripts; C: let the panel drive the motors; both rejected):
+  - A new program, `clockd.py`, runs as a systemd service. It starts on boot, restarts if it crashes, and is the only program that drives the motors.
+  - At start it waits until the system time is synced, homes both hands on the limit switches, then drives fast to the current time.
+  - After that it tracks the wall clock: it works out where each hand should be and steps the difference. This replaces the fixed delay and the `minRatio ±1` correction.
+  - The panel becomes a status display with two buttons, **Re-sync** (home again and go to now) and **Stop**, which it sends to the service. The Set Hour and Set Minute inputs go away. Only one program ever drives the motors, so starting the clock twice is no longer possible.
+  - `clock9.py` stays untouched as the fallback (rule in section 6).
+
+**Working assumptions (not yet confirmed):**
+
+- The time zone is `Europe/London`.
+- When the clocks go forward, the hands jump ahead 1 h. When they go back, the hands wait 1 h. They never run backwards.
+- The Pi 4 has no battery clock, so the clock does not move until NTP sync is confirmed. A DS3231 clock module is recommended if the shop's internet is not reliable.
+- Step counts per hand turn are unknown (section 3, `clock_controller.py` row; section 4, question 4). They will be kept as settings in one place and measured on the Pi.
+
+**Next in the design process:**
+
+1. Present the design sections: how `clockd.py` works, the panel, the boot service, daylight saving, errors, testing in the PC rig.
+2. Write the spec to `docs/superpowers/specs/2026-11-28-auto-clock-design.md`.
+3. Ludovico reviews the spec.
+4. Write the implementation plan (writing-plans).
+
+The plan also includes two scripts for the Pi:
+
+- a **read-only probe script** that answers section 4, questions 2–7, and saves the output;
+- a **measurement script** for steps per turn, switch closures per hour and real loop timing.
+
+## 11. Working on the Pi from a laptop over SSH (plan for 28 Nov 2026)
+
+The Pi is on the same network the laptop will join, so everything can run from the laptop over SSH. No cable is needed unless the network blocks it.
+
+1. **On the Pi**, turn SSH on if it is off: run `sudo raspi-config` → Interface Options → SSH → Enable.
+2. **Find the address**, then connect:
+   - run `hostname -I` on the Pi's screen, or try `raspberrypi.local`;
+   - from the laptop: `ssh pi@<address>`.
+3. **Install an SSH key** so there is no password prompt: `ssh-copy-id pi@<address>`.
+4. **Copy scripts** with `rsync -av <files> pi@<address>:/home/pi/MJW_Clock/...`. Pull logs back the same way.
+5. **Run long motor tests inside `tmux`** (or `nohup`) on the Pi, so a dropped connection does not stop the motors halfway. Stop scripts with Ctrl+C, never Ctrl+Z.
+6. **The control panel is a desktop window.** It shows on the Pi's own screen, not over SSH. Motor tests do not need it.
+
+**If SSH cannot connect** (guest or shop Wi-Fi often blocks devices from talking to each other), try these in order:
+
+1. **Phone hotspot:** put both the laptop and the Pi on it.
+2. **Ethernet cable** straight from the laptop to the Pi, then `ssh pi@raspberrypi.local`.
+3. **USB stick:** run the probe and measurement scripts from the stick on the Pi, then bring the output back to the laptop.
+
+**Before switching to another machine:** this repo's work is **not committed or pushed**, so a different machine pulling from GitHub will **not** see any of it. That includes:
+
+- the PC rig;
+- sections 8–11 of this file;
+- the uncommitted edits in `Ludo Test Script/`: `clock_constants.py` and `clock_state.py` are untracked, and `UserInterface.py`, `clock_controller.py`, `sethour.py` and `setmin.py` are modified.
+
+Push first, with Ludovico's go-ahead, or copy the folder across.
+
+## 12. Automatic clock: spec written (28 Nov 2026)
+
+- **Spec:** [`docs/superpowers/specs/2026-11-28-auto-clock-design.md`](docs/superpowers/specs/2026-11-28-auto-clock-design.md). It is waiting for Ludovico's review. Not committed.
+- **New point found while writing it:** the rig assumes the **hour disc has 12 switch marks**. If that is true, homing finds *a* mark but not *which* hour. The design handles this as follows:
+  - Each mark passed is saved to `auto_clock/state/marks.json`, about once an hour.
+  - At install, one step is needed: `clockctl.py set-reference --hour H`.
+  - The real mark count is measured on the Pi (spec section 13).
+- **Next:** Ludovico reviews the spec, then the implementation plan (writing-plans), then the build and rig tests, then the Pi.
+- **Plan written (28 Nov 2026):** [`docs/superpowers/plans/2026-11-28-auto-clock.md`](docs/superpowers/plans/2026-11-28-auto-clock.md). It has 9 tasks: logic, file helpers, driver, state machine, `clockctl`, panel, probe and measure, installer and README, rig integration and end-to-end tests. It is waiting for Ludovico's review and choice of execution method. Not committed. The spec also gained `clockio.py` and the move of the old desktop icon (spec sections 4 and 10).
