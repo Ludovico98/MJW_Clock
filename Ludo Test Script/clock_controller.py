@@ -5,6 +5,13 @@ try:
 except ImportError as exc:
     raise SystemExit("RPi.GPIO library is required to control the MJW clock.") from exc
 
+from clock_constants import (
+    HOUR_STEPS_PER_MINUTE as CONST_HOUR_STEPS_PER_MINUTE,
+    HOUR_STEPS_PER_REV as CONST_HOUR_STEPS_PER_REV,
+    MINUTE_STEPS_PER_MINUTE as CONST_MINUTE_STEPS_PER_MINUTE,
+    MINUTE_STEPS_PER_REV as CONST_MINUTE_STEPS_PER_REV,
+)
+
 
 class ClockController:
     """Low-level controller for the MJW clock stepper motors."""
@@ -20,8 +27,10 @@ class ClockController:
 
     FAST_DELAY = 0.001
 
-    MINUTE_STEPS_PER_MINUTE = 1238
-    HOUR_STEPS_PER_MINUTE = 100
+    MINUTE_STEPS_PER_MINUTE = CONST_MINUTE_STEPS_PER_MINUTE
+    HOUR_STEPS_PER_MINUTE = CONST_HOUR_STEPS_PER_MINUTE
+    MINUTE_STEPS_PER_REV = CONST_MINUTE_STEPS_PER_REV
+    HOUR_STEPS_PER_REV = CONST_HOUR_STEPS_PER_REV
 
     MIN_RELEASE_STEPS = 2000
     HOUR_RELEASE_STEPS = 1000
@@ -76,7 +85,7 @@ class ClockController:
         GPIO.cleanup()
         self._initialised = False
 
-    def set_hour(self, hour_index: int, minute_offset: int = 0) -> None:
+    def set_hour(self, hour_index: int, minute_offset: int = 0) -> int:
         hour_index %= 12
         minute_offset = max(0, min(59, minute_offset))
 
@@ -87,14 +96,32 @@ class ClockController:
         total_steps = (steps_for_hour + steps_for_fraction) % self._hour_steps_per_rev
 
         self._run_hour_steps(total_steps)
+        return total_steps
 
-    def set_minute(self, minute_value: int) -> None:
+    def set_minute(self, minute_value: int) -> int:
         minute_value = max(0, min(59, minute_value))
 
         self._home_minute()
 
         total_steps = minute_value * self.MINUTE_STEPS_PER_MINUTE
         self._run_minute_steps(total_steps)
+        return total_steps
+
+    def advance_minutes(self, minute_delta: int) -> int:
+        minute_delta = int(minute_delta)
+        if minute_delta <= 0:
+            return 0
+        steps = minute_delta * self.MINUTE_STEPS_PER_MINUTE
+        self._run_minute_steps(steps)
+        return steps
+
+    def advance_hour_minutes(self, minute_delta: int) -> int:
+        minute_delta = int(minute_delta)
+        if minute_delta <= 0:
+            return 0
+        steps = minute_delta * self.HOUR_STEPS_PER_MINUTE
+        self._run_hour_steps(steps)
+        return steps
 
     # Internal helpers -----------------------------------------------------------
     @property
@@ -167,23 +194,25 @@ class ClockController:
             GPIO.output(self.DIR_HR, GPIO.HIGH)
         self._disable_hour()
 
-    def _run_minute_steps(self, steps: int) -> None:
+    def _run_minute_steps(self, steps: int) -> int:
         if steps <= 0:
-            return
+            return 0
         self._enable_minute()
         GPIO.output(self.DIR_MIN, GPIO.HIGH)
         for _ in range(steps):
             self._minute_step()
         self._disable_minute()
+        return steps
 
-    def _run_hour_steps(self, steps: int) -> None:
+    def _run_hour_steps(self, steps: int) -> int:
         if steps <= 0:
-            return
+            return 0
         self._enable_hour()
         GPIO.output(self.DIR_HR, GPIO.HIGH)
         for _ in range(steps):
             self._hour_step()
         self._disable_hour()
+        return steps
 
     def _release_minute_if_pressed(self) -> None:
         if GPIO.input(self.SWITCH_MIN) == GPIO.LOW:

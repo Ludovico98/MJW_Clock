@@ -4,6 +4,8 @@ import subprocess
 import sys
 import threading
 
+from clock_state import ClockState
+
 customtkinter.set_appearance_mode("light")  # Modes: "system" (default), "light", "dark"
 customtkinter.set_default_color_theme("green")  # Themes: "blue" (default), "green", "dark-blue"
 
@@ -26,7 +28,7 @@ def update_status(message):
         status_label.configure(text=message)
 
 
-def run_script_async(command, start_message, success_message):
+def run_script_async(command, start_message, success_message, on_success=None, on_failure=None):
     update_status(start_message)
 
     def worker():
@@ -37,14 +39,40 @@ def run_script_async(command, start_message, success_message):
             if result.stderr:
                 print(result.stderr.strip(), file=sys.stderr)
             if result.returncode == 0:
-                root.after(0, lambda: update_status(success_message))
+                def handle_success():
+                    if on_success:
+                        on_success()
+                    update_status(success_message)
+
+                root.after(0, handle_success)
             else:
                 error_text = result.stderr.strip() or f"Command failed with code {result.returncode}"
-                root.after(0, lambda: update_status(error_text))
+                def handle_failure():
+                    if on_failure:
+                        on_failure(error_text)
+                    update_status(error_text)
+
+                root.after(0, handle_failure)
         except Exception as exc:  # noqa: BLE001 - surface subprocess issues
-            root.after(0, lambda: update_status(f"Error: {exc}"))
+            def handle_exception():
+                message = f"Error: {exc}"
+                if on_failure:
+                    on_failure(message)
+                update_status(message)
+
+            root.after(0, handle_exception)
 
     threading.Thread(target=worker, daemon=True).start()
+
+
+def mark_state_unknown(hand="both"):
+    state = ClockState()
+    if hand == "minute":
+        state.mark_minute_unknown()
+    elif hand == "hour":
+        state.mark_hour_unknown()
+    else:
+        state.mark_all_unknown()
 
 
 def run_clock():
@@ -54,6 +82,7 @@ def run_clock():
         print(f"Running clock script: {script_path}")
         process = subprocess.Popen([PYTHON_EXE, script_path])
         update_status(f"Clock started (PID {process.pid})")
+        mark_state_unknown()
     except Exception as exc:
         update_status(f"Error running clock script: {exc}")
 
@@ -61,7 +90,12 @@ def run_clock():
 def skip_hour():
     """Run the skiphour.py script"""
     script_path = os.path.join(FUNCTIONING_DIR, "skiphour.py")
-    run_script_async([PYTHON_EXE, script_path], "Skipping hour...", "Skip hour completed")
+    run_script_async(
+        [PYTHON_EXE, script_path],
+        "Skipping hour...",
+        "Skip hour completed",
+        on_success=lambda: mark_state_unknown(),
+    )
 
 
 def set_hour_from_input():

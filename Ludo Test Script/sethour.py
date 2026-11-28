@@ -5,6 +5,7 @@ import argparse
 import sys
 
 from clock_controller import ClockController
+from clock_state import ClockState
 
 
 def parse_args() -> argparse.Namespace:
@@ -19,6 +20,11 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=0,
         help="Minute offset (0-59) to align the hour hand fractionally."
+    )
+    parser.add_argument(
+        "--force-home",
+        action="store_true",
+        help="Re-home the hour hand using the limit switch before positioning.",
     )
     return parser.parse_args()
 
@@ -48,8 +54,44 @@ def main() -> int:
         display_time = format_display(hour_index, args.minute)
         print(f"Setting hour hand to {display_time}")
 
+        state = ClockState()
+        hour_state = state.hour_state()
+        current_minutes = state.current_hour_minutes()
+        target_total_minutes = (hour_index * 60 + args.minute) % 720
+
         with ClockController() as controller:
-            controller.set_hour(hour_index, args.minute)
+            if args.force_home or not hour_state.known or current_minutes is None:
+                steps = controller.set_hour(hour_index, args.minute)
+                state.record_hour_move(
+                    hour_index,
+                    args.minute,
+                    steps,
+                    homed=True,
+                    source_hour_24=args.hour,
+                )
+                print(
+                    "Hour hand homed using limit switch and moved "
+                    f"{steps} steps to reach {display_time}."
+                )
+            else:
+                delta_minutes = (target_total_minutes - current_minutes) % 720
+                steps = controller.advance_hour_minutes(delta_minutes)
+                state.record_hour_move(
+                    hour_index,
+                    args.minute,
+                    steps,
+                    homed=False,
+                    source_hour_24=args.hour,
+                )
+
+                if steps:
+                    delta_hours = delta_minutes / 60.0
+                    print(
+                        f"Hour hand advanced by {delta_minutes} minute-equivalent ({delta_hours:.2f} h) "
+                        f"which required {steps} steps."
+                    )
+                else:
+                    print("Hour hand already aligned; no movement required.")
 
         print("Hour hand set successfully")
         return 0
