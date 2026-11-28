@@ -12,7 +12,8 @@ import threading
 import time
 
 SLACK_V = 0.5  # simulated seconds a thread may run late before its schedule restarts
-IDLE_V = 2.0  # a larger gap is idle time (the thread did something else), not lost time
+IDLE_V = 2.0  # a larger gap may be idle time (the thread did something else), not lost time...
+IDLE_R = 0.25  # ...but only if it is also longer than this in real seconds (else: a stall, lost)
 PAUSE_POLL = 0.05  # real seconds between checks while the clock is paused
 MAX_NAP = 0.05  # longest real nap, so that speed changes and jumps are noticed
 SPIN_BELOW = 0.002  # real seconds: closer than this to the target, busy-wait
@@ -98,8 +99,8 @@ def _sleep(seconds):
         lag = now - deadline
         if lag <= SLACK_V:
             base = deadline
-        elif lag <= IDLE_V and _on_lost is not None:
-            _on_lost(lag)
+        elif _on_lost is not None and (lag <= IDLE_V or lag <= IDLE_R * session.clock()[2]):
+            _on_lost(lag)  # late by a stall (even a short real one at high speed), not idle
     target = base + seconds
     local.deadline, local.jump = target, jump_at_start
     _wait(session, target, jump_at_start)

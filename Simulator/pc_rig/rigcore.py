@@ -17,6 +17,7 @@ import math
 import mmap
 import os
 import struct
+import sys
 import threading
 import time
 
@@ -32,6 +33,7 @@ DEFAULT_HARDWARE_PATH = os.path.join(RIG_DIR, "hardware.json")
 STATE_FILE = "state.bin"  # in the session folder
 HARDWARE_FILE = "hardware.json"  # the session's copy of the hardware config
 LOCK_FILE = "lock"  # flock target in the session folder (not used on Windows)
+LOG_PREFIX, LOG_SUFFIX = "log-", ".jsonl"  # per-process log: <session>/log-<slot>.jsonl
 
 PIN_UNSET, PIN_IN, PIN_OUT = 0, 1, 2
 MOTORS = ("min", "hr")
@@ -106,6 +108,8 @@ _POS = struct.Struct("<q")
 _PIN = struct.Struct("<BBh")
 _MOTOR = struct.Struct("<qqdb")
 _EDGE = struct.Struct("<QQdd")
+_SLOT_D = struct.Struct("<d")
+_SLOT_FRAME_LINE = struct.Struct("<I")
 _MOTOR_INDEX = {name: i for i, name in enumerate(MOTORS)}
 
 # struct.pack_into zero-fills a record before writing its fields, so a reader
@@ -345,6 +349,14 @@ def _make_lock(session_dir, session_id):
     return _FlockLock(os.path.join(session_dir, LOCK_FILE))
 
 
+def _finite(value):
+    """float(value); ValueError for NaN and infinity."""
+    value = float(value)
+    if not math.isfinite(value):
+        raise ValueError("not a finite number: %r" % (value,))
+    return value
+
+
 # ---- Session ---------------------------------------------------------------------------
 
 class Session(object):
@@ -361,7 +373,7 @@ class Session(object):
     def create(cls, session_dir, hw, start_v, speed, hands_minutes):
         """New session: simulated clock at start_v (epoch seconds) running at speed, hands
         at hands_minutes past 12:00, pins unset, process table empty."""
-        start_v, speed, hands_minutes = float(start_v), float(speed), float(hands_minutes)
+        start_v, speed, hands_minutes = _finite(start_v), _finite(speed), _finite(hands_minutes)
         session_dir = os.path.abspath(session_dir)
         os.makedirs(session_dir, exist_ok=True)
         with open(os.path.join(session_dir, HARDWARE_FILE), "w", encoding="utf-8") as f:
@@ -436,7 +448,7 @@ class Session(object):
 
     def set_speed(self, speed):
         """Change the actual speed without moving the simulated time (0 pauses)."""
-        speed = float(speed)
+        speed = _finite(speed)
         if speed < 0:
             raise ValueError("speed must be 0 or more")
         with self._lock:
@@ -446,11 +458,12 @@ class Session(object):
 
     def set_time(self, v):
         """Jump the simulated time to v; jump_total() grows by the size of the jump."""
+        v = _finite(v)
         with self._lock:
             v0, r0, speed, jump, requested = self._read_clock()
             r = self.rnow()
             now = v0 + speed * (r - r0)
-            self._write_clock(float(v), r, speed, jump + (v - now), requested)
+            self._write_clock(v, r, speed, jump + (v - now), requested)
 
     def jump_total(self):
         """Sum of all set_time() jumps in simulated seconds (jumps back count negative)."""
@@ -461,9 +474,10 @@ class Session(object):
         return self._read_clock()[4]
 
     def set_requested_speed(self, speed):
+        speed = _finite(speed)
         with self._lock:
             v0, r0, actual, jump, _ = self._read_clock()
-            self._write_clock(v0, r0, actual, jump, float(speed))
+            self._write_clock(v0, r0, actual, jump, speed)
 
     def _read_clock(self):
         """(v0, r0, speed, jump_total, requested_speed).
@@ -589,6 +603,12 @@ class Session(object):
             pos, total, last_r, d = _MOTOR.unpack_from(self._mm, offset)
         return {"pos": pos, "total": total, "last_step_r": last_r, "dir": d}
 
+    def motor_enabled(self, name):
+        """True while the motor's driver is enabled (the rule that decides whether a step moves
+        the disc), read under the lock."""
+        with self._lock:
+            return self._driver_enabled(self.hw.motors[name])
+
     def switch_low(self, name):
         """True while the disc is on a mark (its position read under the lock)."""
         spec = self.hw.motors[name]
@@ -599,9 +619,10 @@ class Session(object):
 
     def set_motor_pos(self, name, pos):
         """Put a disc at pos steps (set the hands, slip a disc). Counts no edges."""
+        pos = int(round(_finite(pos)))
         offset = _motor_offset(name)
         with self._lock:
-            _POS.pack_into(self._mm, offset, int(round(pos)))
+            _POS.pack_into(self._mm, offset, pos)
 
     def edges(self, pin):
         """(falling, rising, last_falling_v, last_rising_v) of a switch pin, read under the
@@ -612,3 +633,246 @@ class Session(object):
         offset = _edge_offset(name)
         with self._lock:
             return _EDGE.unpack_from(self._mm, offset)
+
+    # ---- Process table -------------------------------------------------------------
+
+    def claim_slot(self, pid, name, path):
+        """Take a free process slot (else the first exited one) for a script; returns its number."""
+        with self._lock:
+            chosen = None
+            for wanted in (SLOT_FREE, SLOT_EXITED):
+                for n in range(NUM_SLOTS):
+                    if self._mm[_slot_offset(n) + SLOT_STATE] == wanted:
+                        chosen = n
+                        break
+                if chosen is not None:
+                    break
+            if chosen is None:
+                raise RuntimeError("all %d process slots are in use" % NUM_SLOTS)
+            off = _slot_offset(chosen)
+            mm = self._mm
+            mm[off:off + SLOT_SIZE] = bytes(SLOT_SIZE)
+            _U32.pack_into(mm, off + SLOT_PID, pid)
+            _SLOT_D.pack_into(mm, off + SLOT_STARTED_R, self.rnow())
+            _SLOT_D.pack_into(mm, off + SLOT_HEARTBEAT_R, self.rnow())
+            _put_text(mm, off + SLOT_NAME, SLOT_NAME_LEN, name)
+            _put_text(mm, off + SLOT_PATH, SLOT_PATH_LEN, path)
+            mm[off + SLOT_STATE] = SLOT_RUNNING
+            return chosen
+
+    def heartbeat(self, slot):
+        off = _slot_offset(slot)
+        with self._lock:
+            _SLOT_D.pack_into(self._mm, off + SLOT_HEARTBEAT_R, self.rnow())
+
+    def finish_slot(self, slot, exit_code):
+        off = _slot_offset(slot)
+        with self._lock:
+            struct.pack_into("<i", self._mm, off + SLOT_EXIT, int(exit_code))
+            self._mm[off + SLOT_STATE] = SLOT_EXITED
+
+    def request_stop(self, slot):
+        off = _slot_offset(slot)
+        with self._lock:
+            self._mm[off + SLOT_STOP] = 1
+
+    def stop_requested(self, slot):
+        off = _slot_offset(slot)
+        with self._lock:
+            return self._mm[off + SLOT_STOP] == 1
+
+    def add_lost(self, slot, seconds_v):
+        """Add simulated seconds a script lost by running late."""
+        off = _slot_offset(slot)
+        with self._lock:
+            total = _SLOT_D.unpack_from(self._mm, off + SLOT_LOST)[0]
+            _SLOT_D.pack_into(self._mm, off + SLOT_LOST, total + seconds_v)
+
+    def set_frames(self, slot, kind, frames):
+        """Record where a thread is: kind 0 main, 1 callback; frames = up to 3 (file, line, func)."""
+        if kind not in range(FRAME_KINDS):
+            raise ValueError("invalid frame kind %r" % (kind,))
+        off = _slot_offset(slot)
+        start = off + SLOT_FRAMES + kind * FRAME_RECORD_SIZE
+        mm = self._mm
+        with self._lock:
+            mm[start:start + FRAME_RECORD_SIZE] = bytes(FRAME_RECORD_SIZE)
+            for i, (file, line, func) in enumerate(list(frames)[:FRAMES_PER_RECORD]):
+                at = start + i * FRAME_SIZE
+                _put_text(mm, at + FRAME_FILE, FRAME_FILE_LEN, file)
+                _SLOT_FRAME_LINE.pack_into(mm, at + FRAME_LINE, line)
+                _put_text(mm, at + FRAME_FUNC, FRAME_FUNC_LEN, func)
+            if kind == 1:
+                _SLOT_D.pack_into(mm, off + SLOT_CB_R, self.rnow())
+
+    def slots(self):
+        """One dict per used process slot: slot, state, pid, name, path, exit, started_r,
+        heartbeat_r, lost, main, cb (lists of (file, line, func)), cb_r."""
+        result = []
+        mm = self._mm
+        with self._lock:
+            for n in range(NUM_SLOTS):
+                off = _slot_offset(n)
+                state = mm[off + SLOT_STATE]
+                if state == SLOT_FREE:
+                    continue
+                frames = []
+                for kind in range(FRAME_KINDS):
+                    start = off + SLOT_FRAMES + kind * FRAME_RECORD_SIZE
+                    record = []
+                    for i in range(FRAMES_PER_RECORD):
+                        at = start + i * FRAME_SIZE
+                        file = _get_text(mm, at + FRAME_FILE, FRAME_FILE_LEN)
+                        if not file:
+                            break
+                        record.append((file, _SLOT_FRAME_LINE.unpack_from(mm, at + FRAME_LINE)[0],
+                                       _get_text(mm, at + FRAME_FUNC, FRAME_FUNC_LEN)))
+                    frames.append(record)
+                result.append({
+                    "slot": n, "state": state, "pid": _U32.unpack_from(mm, off + SLOT_PID)[0],
+                    "name": _get_text(mm, off + SLOT_NAME, SLOT_NAME_LEN),
+                    "path": _get_text(mm, off + SLOT_PATH, SLOT_PATH_LEN),
+                    "exit": struct.unpack_from("<i", mm, off + SLOT_EXIT)[0],
+                    "started_r": _SLOT_D.unpack_from(mm, off + SLOT_STARTED_R)[0],
+                    "heartbeat_r": _SLOT_D.unpack_from(mm, off + SLOT_HEARTBEAT_R)[0],
+                    "lost": _SLOT_D.unpack_from(mm, off + SLOT_LOST)[0],
+                    "main": frames[0], "cb": frames[1],
+                    "cb_r": _SLOT_D.unpack_from(mm, off + SLOT_CB_R)[0]})
+        return result
+
+    def log_path(self, slot):
+        """The log file of process slot."""
+        _slot_offset(slot)
+        return os.path.join(self.session_dir, "%s%d%s" % (LOG_PREFIX, slot, LOG_SUFFIX))
+
+
+def _slot_offset(slot):
+    if not isinstance(slot, int) or not 0 <= slot < NUM_SLOTS:
+        raise ValueError("invalid process slot %r" % (slot,))
+    return SLOTS_OFF + slot * SLOT_SIZE
+
+
+def _put_text(mm, offset, length, text):
+    data = text.encode("utf-8")[:length]
+    mm[offset:offset + length] = data + bytes(length - len(data))
+
+
+def _get_text(mm, offset, length):
+    return bytes(mm[offset:offset + length]).rstrip(b"\0").decode("utf-8", "replace")
+
+
+# ---- Process logs ------------------------------------------------------------------------
+
+MAX_LOG_TEXT = 4000
+
+
+class ProcLog(object):
+    """Appends one JSON line per event to a process's log file:
+    {"t": simulated time, "k": out | err | gpio | rig, "s": text, "p": process name}."""
+
+    def __init__(self, path, name):
+        self.name = name
+        self._lock = threading.Lock()
+        self._fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+
+    def write(self, kind, text, v):
+        line = json.dumps({"t": v, "k": kind, "s": text[:MAX_LOG_TEXT], "p": self.name}) + "\n"
+        with self._lock:
+            if self._fd is not None:
+                os.write(self._fd, line.encode("utf-8"))
+
+    def close(self):
+        with self._lock:
+            if self._fd is not None:
+                os.close(self._fd)
+                self._fd = None
+
+
+class LogTail(object):
+    """Reads the new lines of every process log in a session folder."""
+
+    def __init__(self, session_dir):
+        self.session_dir = session_dir
+        self._offsets = {}
+        self._next_id = 1
+
+    def poll(self):
+        """New log entries since the last poll (dicts as written, plus "id" and "slot")."""
+        entries = []
+        for n in range(NUM_SLOTS):
+            path = os.path.join(self.session_dir, "%s%d%s" % (LOG_PREFIX, n, LOG_SUFFIX))
+            try:
+                with open(path, "rb") as f:
+                    f.seek(self._offsets.get(n, 0))
+                    data = f.read()
+            except OSError:
+                continue
+            end = data.rfind(b"\n") + 1  # a half-written last line waits for the next poll
+            self._offsets[n] = self._offsets.get(n, 0) + end
+            for raw in data[:end].splitlines():
+                try:
+                    entry = json.loads(raw.decode("utf-8"))
+                except ValueError:
+                    continue
+                entry["slot"] = n
+                entries.append(entry)
+        entries.sort(key=lambda e: e.get("t", 0.0))
+        for entry in entries:
+            entry["id"] = self._next_id
+            self._next_id += 1
+        return entries
+
+
+# ---- Process context ---------------------------------------------------------------------
+
+FRAME_DEPTH = 40  # frames walked up from the caller
+FRAME_REFRESH_R = 0.25  # real seconds between cb_r refreshes while the callback thread stays put
+
+
+class ProcessContext(object):
+    """What a script started through rigrun.py knows about itself: session, slot, log."""
+
+    def __init__(self, session, slot, log):
+        self.session = session
+        self.slot = slot
+        self.log = log
+        self.callback_ident = None  # thread id of the GPIO callback thread, set by the fake
+        self._last = {0: None, 1: None}
+        self._last_r = {0: 0.0, 1: 0.0}
+        self._is_project = {}
+
+    def gpio(self, text):
+        self.log.write("gpio", text, self.session.vnow())
+
+    def _project_file(self, filename):
+        known = self._is_project.get(filename)
+        if known is None:
+            if filename.startswith("<"):  # <frozen runpy>, <string>: no file
+                self._is_project[filename] = False
+                return False
+            path = os.path.normcase(os.path.abspath(filename))
+            root, rig = os.path.normcase(PROJECT_ROOT) + os.sep, os.path.normcase(RIG_DIR) + os.sep
+            known = path.startswith(root) and not path.startswith(rig)
+            self._is_project[filename] = known
+        return known
+
+    def report_frames(self):
+        """Record the innermost project-file frames of the calling thread (kind 1 on the
+        callback thread, else 0), only when they changed."""
+        kind = 1 if threading.get_ident() == self.callback_ident else 0
+        frame = sys._getframe(1)
+        found = []
+        depth = 0
+        while frame is not None and depth < FRAME_DEPTH and len(found) < FRAMES_PER_RECORD:
+            code = frame.f_code
+            if self._project_file(code.co_filename):
+                found.append((code.co_filename, frame.f_lineno, code.co_name))
+            frame = frame.f_back
+            depth += 1
+        if found != self._last[kind]:
+            self._last[kind] = found
+            self._last_r[kind] = self.session.rnow()
+            self.session.set_frames(self.slot, kind, found)
+        elif kind == 1 and found and self.session.rnow() - self._last_r[1] > FRAME_REFRESH_R:
+            self._last_r[1] = self.session.rnow()
+            self.session.set_frames(self.slot, 1, found)

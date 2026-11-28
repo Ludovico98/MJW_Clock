@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MJW Clock Test Rig</title>
+<style>
+:root {
+  --bg: #E8EDEC; --panel: #F6F9F8; --code-bg: #FBFCFC; --ink: #142120; --muted: #566664; --line: #C6D0CE;
+  --dial: #FDFEFD; --accent: #0B5F6E; --accent-soft: #D2E7EA; --on-accent: #F4FAFA;
+  --motor: #B5660A; --motor-soft: #F6E4C6; --caller: #FAF0DF; --bug: #B2342A; --bug-soft: #F6DBD7;
+  --ok: #2C7743; --ok-soft: #D9EDDF;
+  --font-display: "Archivo", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1313; --panel: #141C1C; --code-bg: #101717; --ink: #DCE6E4; --muted: #8E9F9C;
+    --line: #2B3837; --dial: #111919; --accent: #5DB9C7; --accent-soft: #15343A; --on-accent: #06191C;
+    --motor: #E8A440; --motor-soft: #3B2A10; --caller: #231B0E; --bug: #F07A6B; --bug-soft: #3E1D19; --ok: #6CC78A; --ok-soft: #163222;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 14px; line-height: 1.5; }
+.wrap { max-width: 1360px; margin: 0 auto; padding: 18px 16px 40px; display: flex; flex-direction: column; gap: 16px; }
+code { font-family: var(--font-mono); font-size: 0.92em; }
+h1 { font-family: var(--font-display); font-stretch: 72%; font-weight: 800; font-size: 32px; line-height: 1.05; margin: 0; }
+h2 { font-family: var(--font-display); font-stretch: 80%; font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: 0.09em; margin: 0; color: var(--muted); }
+.label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
+.banner { display: none; background: var(--bug); color: #fff; padding: 10px 14px; border-radius: 6px; font-weight: 600; }
+.banner.show { display: block; }
+.chip, .btn {
+  appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+  font: 500 13px/1.2 var(--font-body); padding: 7px 12px; border-radius: 6px; cursor: pointer;
+}
+.chip:hover, .btn:hover { border-color: var(--muted); }
+.chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn.danger { border-color: var(--bug); color: var(--bug); }
+.btn.small { padding: 3px 8px; font-size: 12px; }
+button:focus-visible, input:focus-visible, .code:focus-visible, .console:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.controls { display: flex; flex-wrap: wrap; gap: 14px 26px; align-items: flex-end; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.chips, .inline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.controls input { width: 92px; font: 500 14px var(--font-mono); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--code-bg); color: var(--ink); }
+.msg { font-size: 12px; color: var(--bug); min-height: 1.2em; }
+.bench { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.dial-wrap { width: 100%; max-width: 420px; aspect-ratio: 1; margin: 0 auto; }
+.dial-wrap svg { width: 100%; height: 100%; display: block; }
+#dial .face { fill: var(--dial); stroke: var(--line); stroke-width: 1.5; }
+#dial .tick { stroke: var(--ink); stroke-width: 1; opacity: 0.45; }
+#dial .tick.major { stroke-width: 3; opacity: 0.9; }
+#dial .num { fill: var(--ink); font-family: var(--font-display); font-stretch: 75%; font-weight: 600; font-size: 26px; }
+#dial .track { fill: none; stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 4; }
+#dial .zone { fill: none; stroke: var(--motor); opacity: 0.35; }
+#dial .zone.on { opacity: 1; }
+#dial .zone.zmin { stroke-width: 7; }
+#dial .zone.zhr { stroke-width: 8; }
+#dial .ghost { stroke: var(--accent); stroke-linecap: round; opacity: 0.75; }
+#dial .ghost.gh { stroke-width: 3; }
+#dial .ghost.gm { stroke-width: 2; }
+#dial .hand { fill: var(--ink); stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }
+#dial .hand.moving { fill: var(--motor); stroke: var(--motor); }
+#dial .hand.off { fill: var(--dial); stroke: var(--ink); stroke-dasharray: 4 3; }
+#dial .cap { fill: var(--ink); }
+#dial .pin { fill: var(--dial); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { display: inline-block; width: 18px; height: 4px; border-radius: 2px; }
+.readouts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.readouts > div { padding: 10px 8px 10px 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.readouts > div + div { padding-left: 12px; border-left: 1px solid var(--line); }
+.big { font-family: var(--font-display); font-stretch: 78%; font-weight: 700; font-size: 26px; line-height: 1.1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.big.bad { color: var(--bug); }
+.big.good { color: var(--ok); }
+.big.warn { color: var(--motor); }
+.sub { font-size: 12px; color: var(--muted); }
+.motor { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; align-items: center; font-size: 13px; padding: 3px 0; }
+.motor .name { font-weight: 600; }
+.motor .info { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--line); }
+.dot.moving { background: var(--motor); box-shadow: 0 0 0 3px var(--motor-soft); }
+.dot.hold { background: var(--accent); }
+.dot.off { background: transparent; border: 1.5px solid var(--muted); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+table.procs { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.procs th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; padding: 2px 6px; }
+table.procs td { padding: 4px 6px; border-top: 1px solid var(--line); font-family: var(--font-mono); font-size: 12px; }
+table.procs tr.sel td { background: var(--accent-soft); }
+table.procs tr.row { cursor: pointer; }
+.pill { display: inline-block; padding: 0 7px; border-radius: 9px; font-family: var(--font-body); font-size: 11px; font-weight: 600; }
+.pill.run { background: var(--ok-soft); color: var(--ok); }
+.pill.dead { background: var(--bug-soft); color: var(--bug); }
+.pill.exit { background: var(--line); color: var(--muted); }
+.code { position: relative; height: 380px; overflow: auto; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 0; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.6; }
+.srchead { font-family: var(--font-mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.ln { display: grid; grid-template-columns: 3.4em max-content; padding-right: 16px; min-width: max-content; }
+.ln .no { color: var(--muted); text-align: right; padding-right: 1em; user-select: none; opacity: 0.8; }
+.ln .tx { white-space: pre; }
+.ln.caller { background: var(--caller); }
+.ln.active { background: var(--motor-soft); }
+.ln.active .no { color: var(--motor); opacity: 1; font-weight: 600; }
+.ln.flash { background: var(--accent-soft); }
+.ln.flash .no { color: var(--accent); opacity: 1; font-weight: 600; }
+.console { height: 300px; overflow: auto; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-family: var(--font-mono); font-size: 12px; display: flex; flex-direction: column; gap: 1px; }
+.entry { display: grid; grid-template-columns: 5.4em 9em minmax(0, 1fr); gap: 8px; }
+.entry .t { color: var(--muted); font-variant-numeric: tabular-nums; }
+.entry .who { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.entry .x { white-space: pre-wrap; overflow-wrap: anywhere; }
+.entry.err .x { color: var(--bug); }
+.entry.gpio .x { color: var(--muted); }
+.entry.rig .x { color: var(--motor); font-style: italic; }
+.head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.head label { font-size: 12px; color: var(--muted); }
+@media (max-width: 900px) {
+  .bench { grid-template-columns: minmax(0, 1fr); }
+  .code { height: 320px; }
+}
+@media (max-width: 480px) {
+  .readouts { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .readouts > div:nth-child(3) { grid-column: 1 / -1; border-left: 0; padding-left: 0; border-top: 1px solid var(--line); }
+  .entry { grid-template-columns: 5em minmax(0, 1fr); }
+  .entry .who { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>MJW Clock Test Rig</h1>
+  <div class="banner" id="banner" role="alert">The rig is not responding. Retrying...</div>
+
+  <section class="controls" aria-label="Controls">
+    <div class="group"><span class="label">Speed</span><div class="chips" id="speedChips"></div></div>
+    <div class="group"><span class="label">Pi time</span>
+      <div class="inline"><input id="timeIn" placeholder="H:MM[:SS]" aria-label="Pi time"><button class="btn" id="timeBtn">Set</button></div></div>
+    <div class="group"><span class="label">Hands show (12 h)</span>
+      <div class="inline"><input id="handsIn" placeholder="H:MM" aria-label="Hands reading"><button class="btn" id="handsBtn">Set</button></div></div>
+    <div class="group"><span class="label">Slip a disc off its mark</span>
+      <div class="inline"><button class="btn" data-slip="min">Minute</button><button class="btn" data-slip="hr">Hour</button></div></div>
+    <div class="group"><span class="label">Run</span>
+      <div class="inline"><button class="btn" data-run="panel">Control panel</button><button class="btn" data-run="clock9">clock9.py</button><button class="btn" data-run="skiphour">skiphour.py</button></div></div>
+    <div class="group"><span class="label">&nbsp;</span><button class="btn danger" id="stopAll">Stop all</button></div>
+    <div class="msg" id="msg" role="status"></div>
+  </section>
+
+  <div class="bench">
+    <div class="col">
+      <div class="dial-wrap"><svg id="dial" viewBox="0 0 400 400" role="img" aria-label="Clock face with simulated hands"></svg></div>
+      <div class="legend">
+        <span><i class="sw" style="background:var(--ink)"></i>Hands (motor discs)</span>
+        <span><i class="sw" style="background:var(--accent)"></i>Pi time</span>
+        <span><i class="sw" style="background:var(--motor)"></i>Switch mark (bright = switch closed)</span>
+      </div>
+      <div class="readouts">
+        <div><span class="label">Pi time</span><span class="big" id="rPi">--:--:--</span><span class="sub">simulated</span></div>
+        <div><span class="label">Clock face</span><span class="big" id="rFace">--:--</span><span class="sub">read from the hands</span></div>
+        <div><span class="label">Difference</span><span class="big" id="rDiff">--</span><span class="sub" id="rDiffSub">face minus Pi</span></div>
+      </div>
+      <div class="readouts">
+        <div><span class="label">Requested speed</span><span class="big" id="rReq">--</span></div>
+        <div><span class="label">Actual speed</span><span class="big" id="rAct">--</span><span class="sub" id="rActSub"></span></div>
+        <div><span class="label">State</span><span class="big" id="rRun">--</span></div>
+      </div>
+      <div class="panel"><h2>Motors</h2><div id="motors"></div></div>
+    </div>
+
+    <div class="col">
+      <div class="panel"><h2>Processes</h2>
+        <table class="procs"><thead><tr><th>Script</th><th>PID</th><th>State</th><th>Where</th><th>Lost</th><th></th></tr></thead><tbody id="procs"></tbody></table>
+        <div class="sub" id="noProcs" hidden>No processes yet. Use Run above.</div>
+      </div>
+      <div class="panel"><div class="head"><h2>Source</h2><span class="srchead" id="srcHead">nothing selected</span></div>
+        <div class="code" id="code" tabindex="0" aria-label="Source of the selected process"></div>
+        <div class="sub">Orange: line running now. Tan: callers up the stack. Blue flash: a switch callback just ran.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="head"><h2>Console</h2><label><input type="checkbox" id="showGpio" checked> GPIO events</label></div>
+    <div class="console" id="console" tabindex="0" aria-label="Console output" aria-live="off"></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+(function () {
+  const TOKEN = "{{TOKEN}}";
+  const SPEEDS = [["Pause", 0], ["1x", 1], ["10x", 10], ["60x", 60], ["300x", 300], ["600x", 600], ["1200x", 1200]];
+  const MAX_LOG = 2000;
+  const $ = id => document.getElementById(id);
+  const SVGNS = "http://www.w3.org/2000/svg";
+
+  /* ---------- dial ---------- */
+  const dial = $("dial");
+  const mk = (tag, attrs, parent) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); (parent || dial).appendChild(e); return e; };
+  const pt = (r, a) => [200 + r * Math.sin(a * Math.PI / 180), 200 - r * Math.cos(a * Math.PI / 180)];
+  function arc(r, a0, a1) {
+    const p0 = pt(r, a0), p1 = pt(r, a1);
+    return "M" + p0[0].toFixed(2) + " " + p0[1].toFixed(2) + " A" + r + " " + r + " 0 " + (a1 - a0 > 180 ? 1 : 0) + " 1 " + p1[0].toFixed(2) + " " + p1[1].toFixed(2);
+  }
+  mk("circle", { cx: 200, cy: 200, r: 182, class: "face" });
+  for (let i = 0; i < 60; i++) {
+    const major = i % 5 === 0, a = pt(major ? 160 : 168, i * 6), b = pt(177, i * 6);
+    mk("line", { x1: a[0].toFixed(2), y1: a[1].toFixed(2), x2: b[0].toFixed(2), y2: b[1].toFixed(2), class: major ? "tick major" : "tick" });
+  }
+  for (let h = 1; h <= 12; h++) {
+    const p = pt(140, h * 30);
+    mk("text", { x: p[0].toFixed(1), y: (p[1] + 9).toFixed(1), "text-anchor": "middle", class: "num" }).textContent = h;
+  }
+  mk("circle", { cx: 200, cy: 200, r: 190, class: "track" });
+  mk("circle", { cx: 200, cy: 200, r: 116, class: "track" });
+  let zones = { min: [], hr: [] };      // built once the first state arrives (marks and widths come from the API)
+  let zonesFor = "";
+  const gH = mk("g", {}); mk("line", { x1: 0, y1: 14, x2: 0, y2: -104, class: "ghost gh" }, gH);
+  const gM = mk("g", {}); mk("line", { x1: 0, y1: 18, x2: 0, y2: -172, class: "ghost gm" }, gM);
+  const hG = mk("g", {}); const hP = mk("path", { d: "M-6 18 L-4 -98 L0 -106 L4 -98 L6 18 Z", class: "hand" }, hG);
+  const mG = mk("g", {}); const mP = mk("path", { d: "M-4 22 L-2.6 -160 L0 -168 L2.6 -160 L4 22 Z", class: "hand" }, mG);
+  mk("circle", { cx: 200, cy: 200, r: 8, class: "cap" });
+  mk("circle", { cx: 200, cy: 200, r: 2.5, class: "pin" });
+  const rot = (g, deg) => g.setAttribute("transform", "translate(200 200) rotate(" + deg.toFixed(2) + ")");
+  const place = (g, deg) => rot(g, deg);
+
+  function buildZones(motors) {
+    const sig = ["min", "hr"].map(n => motors[n] ? [motors[n].steps_per_turn, motors[n].marks, motors[n].mark_width].join(",") : "").join("|");
+    if (sig === zonesFor) return;
+    zonesFor = sig;
+    ["min", "hr"].forEach(n => { zones[n].forEach(z => z.remove()); zones[n] = []; });
+    const spec = { min: [190, "zmin"], hr: [116, "zhr"] };
+    ["min", "hr"].forEach(n => {
+      const m = motors[n]; if (!m) return;
+      for (let k = 0; k < m.marks; k++) {
+        const a0 = k / m.marks * 360, a1 = a0 + m.mark_width / m.steps_per_turn * 360;
+        const z = mk("path", { d: arc(spec[n][0], a0, a1), class: "zone " + spec[n][1] });
+        zones[n].push(z);
+      }
+    });
+    // keep hands above the zones
+    [gH, gM, hG, mG].forEach(g => dial.appendChild(g));
+    dial.appendChild(dial.querySelector(".cap")); dial.appendChild(dial.querySelector(".pin"));
+  }
+
+  /* ---------- helpers ---------- */
+  const pad = n => (n < 10 ? "0" : "") + n;
+  function hms(epoch) { const d = new Date(epoch * 1000); return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()); }
+  function speedText(x) { return x > 0 ? (x >= 10 ? Math.round(x) : x.toFixed(1).replace(/\.0$/, "")) + "x" : "paused"; }
+  const wrap1 = (x, n) => ((x % n) + n) % n;
+  function fracOf(m) { return wrap1(m.pos, m.steps_per_turn) / m.steps_per_turn; }
+
+  let S = null;            // last state
+  let selected = -1;       // slot
+  let logSlots = {};       // slot -> name for tagging
+
+  /* ---------- rendering ---------- */
+  function renderState(st) {
+    S = st;
+    buildZones(st.motors);
+    const mn = st.motors.min, hr = st.motors.hr;
+    const d = new Date(st.v * 1000);
+    const piMin = d.getHours() % 12 * 60 + d.getMinutes() + d.getSeconds() / 60;
+    place(gM, wrap1(piMin, 60) / 60 * 360);
+    place(gH, wrap1(piMin, 720) / 720 * 360);
+    $("rPi").textContent = hms(st.v);
+    if (mn && hr) {
+      const mDeg = fracOf(mn) * 360, hDeg = fracOf(hr) * 360;
+      place(mG, mDeg); place(hG, hDeg);
+      mP.setAttribute("class", "hand" + (!mn.enabled ? " off" : (mn.last_step_age !== null && mn.last_step_age < 0.5 ? " moving" : "")));
+      hP.setAttribute("class", "hand" + (!hr.enabled ? " off" : (hr.last_step_age !== null && hr.last_step_age < 0.5 ? " moving" : "")));
+      // face reading: hour hand gives the hour, the minute hand the minutes
+      const minutes = fracOf(mn) * 60;
+      let hour = Math.floor(fracOf(hr) * 12 + 1e-9);
+      // if the hour hand is just before the hour while the minute hand is just past it, the hour has not ticked yet; use the minute hand to resolve
+      const hourFrac = fracOf(hr) * 12 - hour;
+      if (minutes < 10 && hourFrac > 0.8) hour = (hour + 1) % 12;
+      else if (minutes > 50 && hourFrac < 0.2) hour = (hour + 11) % 12;
+      const faceMin = hour * 60 + minutes;
+      const mm = Math.floor(minutes + 1e-9);
+      $("rFace").textContent = (hour === 0 ? 12 : hour) + ":" + pad(Math.min(59, mm));
+      let diff = faceMin - piMin; diff = wrap1(diff + 360, 720) - 360;
+      const ad = Math.abs(diff), el = $("rDiff");
+      el.textContent = (diff >= 0 ? "+" : "-") + (ad >= 60 ? Math.floor(ad / 60) + " h " + pad(Math.round(ad % 60)) + " m" : ad.toFixed(1) + " m");
+      el.className = "big " + (ad < 1.5 ? "good" : "bad");
+      $("rDiffSub").textContent = diff > 0.05 ? "face is ahead" : (diff < -0.05 ? "face is behind" : "in step");
+      ["min", "hr"].forEach(n => {
+        const m = st.motors[n];
+        zones[n].forEach((z, k) => {
+          const a = k / m.marks, w = m.mark_width / m.steps_per_turn;
+          const rel = wrap1(fracOf(m) - a, 1);
+          z.setAttribute("class", z.getAttribute("class").replace(/ on\b/, "") + (m.switch_low && rel <= w + 0.002 ? " on" : ""));
+        });
+      });
+    }
+    $("rReq").textContent = speedText(st.requested);
+    $("rAct").textContent = speedText(st.speed);
+    const slowed = !st.paused && st.speed < st.requested - 1e-9;
+    $("rAct").className = "big" + (slowed ? " warn" : "");
+    $("rActSub").textContent = slowed ? "slowed (rig cannot keep up)" : "";
+    $("rRun").textContent = st.paused ? "Paused" : "Running";
+    document.querySelectorAll("#speedChips .chip").forEach(c => {
+      const v = +c.dataset.speed;
+      c.setAttribute("aria-pressed", String(v === 0 ? st.paused : (!st.paused && Math.abs(st.requested - v) < 1e-9)));
+    });
+    renderMotors(st);
+    renderProcs(st);
+  }
+
+  function renderMotors(st) {
+    const box = $("motors");
+    ["min", "hr"].forEach((n, i) => {
+      const m = st.motors[n]; if (!m) return;
+      let row = box.children[i];
+      if (!row) {
+        row = document.createElement("div"); row.className = "motor";
+        const name = document.createElement("span"); name.className = "name";
+        const info = document.createElement("span"); info.className = "info";
+        const dot = document.createElement("span"); dot.className = "dot";
+        name.appendChild(dot); name.appendChild(document.createElement("span"));
+        row.appendChild(name); row.appendChild(info); box.appendChild(row);
+      }
+      const moving = m.last_step_age !== null && m.last_step_age < 0.5;
+      row.firstChild.firstChild.className = "dot " + (!m.enabled ? "off" : (moving ? "moving" : "hold"));
+      row.firstChild.lastChild.textContent = n === "min" ? "Minute" : "Hour";
+      const wp = m.writer >= 0 ? st.procs.find(p => p.slot === m.writer) : null;
+      const w = wp ? wp.name : (m.writer >= 0 ? "slot " + m.writer : "nobody");
+      row.lastChild.textContent = (m.enabled ? "on" : "off") + ", " + (m.dir > 0 ? "forward" : "back") + ", " + (moving ? "stepping" : "idle") +
+        ", pos " + m.pos + ", last driven by " + w + (m.switch_low ? ", switch closed" : "");
+    });
+  }
+
+  function where(p) {
+    if (p.state !== 1 || !p.main || !p.main.length) return "";
+    const f = p.main[0]; return f[2] + ":" + f[1];
+  }
+  function renderProcs(st) {
+    logSlots = {};
+    st.procs.forEach(p => { logSlots[p.slot] = p.name; });
+    const live = st.procs.filter(p => p.state !== 0);
+    $("noProcs").hidden = live.length > 0;
+    if (!live.some(p => p.slot === selected)) {
+      const run = live.filter(p => p.state === 1);
+      selected = (run[0] || live[0] || { slot: -1 }).slot;
+    }
+    const tb = $("procs");
+    const keep = live.map(p => p.slot).join(",");
+    if (tb.dataset.keep !== keep) {      // rebuild rows only when the set changes
+      tb.textContent = "";
+      live.forEach(p => {
+        const tr = document.createElement("tr"); tr.className = "row"; tr.dataset.slot = p.slot;
+        for (let i = 0; i < 6; i++) tr.appendChild(document.createElement("td"));
+        const b = document.createElement("button"); b.className = "btn small danger"; b.textContent = "Stop";
+        b.addEventListener("click", ev => { ev.stopPropagation(); post({ action: "stop", slot: p.slot }); });
+        tr.lastChild.appendChild(b);
+        tr.addEventListener("click", () => { selected = p.slot; renderProcs(S); loadSourceForSelected(); });
+        tb.appendChild(tr);
+      });
+      tb.dataset.keep = keep;
+    }
+    live.forEach((p, i) => {
+      const tr = tb.children[i], c = tr.children;
+      tr.classList.toggle("sel", p.slot === selected);
+      c[0].textContent = p.name;
+      c[1].textContent = p.pid;
+      let pill = c[2].firstChild;
+      if (!pill) { pill = document.createElement("span"); c[2].appendChild(pill); }
+      if (p.state === 2) { pill.className = "pill exit"; pill.textContent = "exited " + p.exit; }
+      else if (p.alive) { pill.className = "pill run"; pill.textContent = "running"; }
+      else { pill.className = "pill dead"; pill.textContent = "no heartbeat"; }
+      c[3].textContent = where(p);
+      c[4].textContent = p.lost ? p.lost.toFixed(1) + " s" : "0";
+      c[5].firstChild.disabled = p.state !== 1;
+    });
+    renderSource();
+  }
+
+  /* ---------- source panel ---------- */
+  const srcCache = {};     // path -> array of lines | "loading" | "error"
+  let shownPath = null, shownLines = null, lineEls = [];
+  function selectedProc() { return S && S.procs.find(p => p.slot === selected); }
+  function currentPath() {
+    const p = selectedProc(); if (!p) return null;
+    if (p.state === 1 && p.main && p.main.length) return p.main[0][0];
+    return p.path || null;
+  }
+  function loadSourceForSelected() {
+    const path = currentPath();
+    if (!path || srcCache[path] !== undefined) { renderSource(); return; }
+    srcCache[path] = "loading";
+    fetch("/api/source?path=" + encodeURIComponent(path), { cache: "no-store" })
+      .then(r => r.ok ? r.text() : Promise.reject(new Error("HTTP " + r.status)))
+      .then(t => { srcCache[path] = t.replace(/\r\n?/g, "\n").split("\n"); renderSource(); })
+      .catch(() => { srcCache[path] = "error"; renderSource(); });
+  }
+  function renderSource() {
+    const path = currentPath(), box = $("code");
+    if (!path) { $("srcHead").textContent = "nothing selected"; if (shownPath !== null) { box.textContent = ""; shownPath = null; lineEls = []; } return; }
+    $("srcHead").textContent = path;
+    const entry = srcCache[path];
+    if (entry === undefined) { loadSourceForSelected(); return; }
+    if (typeof entry === "string") {
+      if (shownPath !== path + "!" + entry) { box.textContent = entry === "loading" ? "Loading..." : "Cannot read this file."; shownPath = path + "!" + entry; lineEls = []; }
+      return;
+    }
+    if (shownPath !== path) {
+      box.textContent = "";
+      lineEls = [null];
+      const frag = document.createDocumentFragment();
+      entry.forEach((text, i) => {
+        const ln = document.createElement("div"); ln.className = "ln";
+        const no = document.createElement("span"); no.className = "no"; no.textContent = i + 1;
+        const tx = document.createElement("span"); tx.className = "tx"; tx.textContent = text;
+        ln.appendChild(no); ln.appendChild(tx); frag.appendChild(ln); lineEls.push(ln);
+      });
+      box.appendChild(frag); shownPath = path; box.scrollTop = 0;
+    }
+    const p = selectedProc(), active = new Set(), callers = new Set(), flash = new Set();
+    if (p && p.state === 1) {
+      (p.main || []).forEach((f, i) => { if (f[0] === path) (i === 0 ? active : callers).add(f[1]); });
+      if (p.cb_age !== null && p.cb_age !== undefined && p.cb_age < 1.5) (p.cb || []).forEach(f => { if (f[0] === path) flash.add(f[1]); });
+    }
+    for (let i = 1; i < lineEls.length; i++) {
+      const cls = "ln" + (active.has(i) ? " active" : "") + (callers.has(i) ? " caller" : "") + (flash.has(i) ? " flash" : "");
+      if (lineEls[i].className !== cls) lineEls[i].className = cls;
+    }
+    const first = active.size ? Math.min.apply(null, Array.from(active)) : 0;
+    if (first && first !== renderSource.last) {
+      renderSource.last = first;
+      const el = lineEls[first], top = el.offsetTop, bot = top + el.offsetHeight;
+      if (top < box.scrollTop + 8 || bot > box.scrollTop + box.clientHeight - 8) box.scrollTop = Math.max(0, top - box.clientHeight * 0.3);
+    }
+  }
+
+  /* ---------- console ---------- */
+  const cons = $("console");
+  let logLast = 0;
+  function addLog(entries) {
+    if (!entries.length) return;
+    const stick = cons.scrollTop + cons.clientHeight >= cons.scrollHeight - 24;
+    const frag = document.createDocumentFragment();
+    entries.forEach(e => {
+      const row = document.createElement("div"); row.className = "entry " + (["out", "err", "gpio", "rig"].indexOf(e.k) >= 0 ? e.k : "out");
+      if (e.k === "gpio") row.dataset.gpio = "1";
+      const t = document.createElement("span"); t.className = "t"; t.textContent = hms(e.t);
+      const w = document.createElement("span"); w.className = "who"; w.textContent = e.slot >= 0 ? (e.p || logSlots[e.slot] || "slot " + e.slot) : "rig";
+      const x = document.createElement("span"); x.className = "x"; x.textContent = String(e.s);
+      row.appendChild(t); row.appendChild(w); row.appendChild(x);
+      if (e.k === "gpio" && !$("showGpio").checked) row.hidden = true;
+      frag.appendChild(row);
+    });
+    cons.appendChild(frag);
+    while (cons.children.length > MAX_LOG) cons.removeChild(cons.firstChild);
+    if (stick) cons.scrollTop = cons.scrollHeight;
+  }
+  $("showGpio").addEventListener("change", () => {
+    const on = $("showGpio").checked;
+    cons.querySelectorAll("[data-gpio]").forEach(r => { r.hidden = !on; });
+  });
+
+  /* ---------- polling ---------- */
+  let fails = 0;
+  function noteOk() { fails = 0; $("banner").classList.remove("show"); }
+  function noteFail() { if (++fails >= 3) $("banner").classList.add("show"); }
+  function getJson(url) {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 2000);
+    return fetch(url, { cache: "no-store", signal: ctl.signal })
+      .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(j => { clearTimeout(timer); return j; }, e => { clearTimeout(timer); throw e; });
+  }
+  let stateBusy = false, logBusy = false;
+  function pollState() {
+    if (stateBusy) return;
+    stateBusy = true;
+    getJson("/api/state").then(st => { noteOk(); renderState(st); loadSourceForSelected(); })
+      .catch(noteFail).then(() => { stateBusy = false; });
+  }
+  function pollLog() {
+    if (logBusy) return;
+    logBusy = true;
+    getJson("/api/log?after=" + logLast).then(j => {
+      noteOk();
+      if (typeof j.last === "number") logLast = Math.max(logLast, j.last);
+      addLog(j.entries || []);
+    }).catch(noteFail).then(() => { logBusy = false; });
+  }
+
+  /* ---------- controls ---------- */
+  let msgTimer = 0;
+  function say(text) { $("msg").textContent = text; clearTimeout(msgTimer); if (text) msgTimer = setTimeout(() => { $("msg").textContent = ""; }, 6000); }
+  function post(body) {
+    return fetch("/api/control", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Rig-Token": TOKEN }, body: JSON.stringify(body)
+    }).then(r => r.json().catch(() => ({ error: "HTTP " + r.status })).then(j => { if (!r.ok || j.error) say(String(j.error || "HTTP " + r.status)); else say(""); }))
+      .catch(() => say("The rig did not answer."));
+  }
+  SPEEDS.forEach(s => {
+    const b = document.createElement("button"); b.className = "chip"; b.textContent = s[0]; b.dataset.speed = s[1]; b.setAttribute("aria-pressed", "false");
+    b.addEventListener("click", () => {
+      if (s[1] === 0) { post({ action: "pause" }); return; }
+      const wasPaused = S && S.paused;
+      post({ action: "speed", speed: s[1] }).then(() => { if (wasPaused) post({ action: "resume" }); });
+    });
+    $("speedChips").appendChild(b);
+  });
+  $("timeBtn").addEventListener("click", () => post({ action: "set_time", time: $("timeIn").value.trim() }));
+  $("handsBtn").addEventListener("click", () => post({ action: "set_hands", hands: $("handsIn").value.trim() }));
+  $("timeIn").addEventListener("keydown", e => { if (e.key === "Enter") $("timeBtn").click(); });
+  $("handsIn").addEventListener("keydown", e => { if (e.key === "Enter") $("handsBtn").click(); });
+  document.querySelectorAll("[data-slip]").forEach(b => b.addEventListener("click", () => post({ action: "slip", motor: b.dataset.slip })));
+  document.querySelectorAll("[data-run]").forEach(b => b.addEventListener("click", () => post({ action: "run", script: b.dataset.run })));
+  $("stopAll").addEventListener("click", () => post({ action: "stop_all" }));
+
+  setInterval(pollState, 80);
+  setInterval(pollLog, 250);
+  pollState(); pollLog();
+})();
+</script>
+</body>
+</html>

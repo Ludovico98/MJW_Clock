@@ -162,3 +162,5 @@ python3 "/home/pi/MJW_Clock/Functioning scripts/clock9.py"        # clock only, 
 | `No module named customtkinter` | `pip3 install customtkinter` |
 | GPIO errors | Run on the Pi only. `RPi.GPIO` does not work on Windows or Mac. |
 | Hands fight or jump | Another copy of a clock script is still running. Check with `ps aux \| grep python`. |
+
+**PC test rig:** to run the scripts on a PC against a simulated clock, see [`Simulator/pc_rig/README.md`](Simulator/pc_rig/README.md).

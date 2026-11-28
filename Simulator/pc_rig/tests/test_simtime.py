@@ -65,13 +65,24 @@ class SimTimeTest(unittest.TestCase):
             time.sleep(0.001)
         self.assertGreater(sum(lost), 0)
 
-    def test_gap_over_two_seconds_is_idle_not_lost(self):
+    def test_long_real_gap_is_idle_not_lost(self):
         lost = []
+        self.s.set_speed(10)
         simtime.install(self.s, on_lost=lost.append)
         time.sleep(0.01)
-        simtime.real_sleep(0.01)  # 10 simulated seconds pass outside sleep()
+        simtime.real_sleep(0.5)  # 5 simulated seconds, 0.5 real seconds outside sleep()
         time.sleep(0.01)
         self.assertEqual(lost, [])
+
+    def test_short_real_stall_at_high_speed_is_lost(self):
+        lost = []
+        self.s.set_speed(1200)
+        simtime.install(self.s, on_lost=lost.append)
+        time.sleep(0.01)
+        simtime.real_sleep(0.005)  # about 6 simulated seconds, but only 5 ms real
+        time.sleep(0.01)
+        self.assertEqual(len(lost), 1)
+        self.assertGreater(lost[0], simtime.IDLE_V)
 
     def test_on_call_runs_on_every_patched_call(self):
         calls = []

@@ -307,6 +307,26 @@ class CoreTest(unittest.TestCase):
         other.set_time(START_V + 7200)
         self.assertAlmostEqual(s.vnow(), START_V + 7200, delta=1)
 
+    def test_non_finite_numbers_are_refused(self):
+        s = self.make_session(speed=1)
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            with self.assertRaises(ValueError, msg=bad):
+                s.set_speed(bad)
+            with self.assertRaises(ValueError, msg=bad):
+                s.set_requested_speed(bad)
+            with self.assertRaises(ValueError, msg=bad):
+                s.set_time(bad)
+            with self.assertRaises(ValueError, msg=bad):
+                s.set_motor_pos("min", bad)
+        self.assertEqual((s.clock()[2], s.requested_speed()), (1.0, 1.0))
+        s.set_time("%r" % (START_V + 60))  # converted once: text works like the number
+        self.assertAlmostEqual(s.vnow(), START_V + 60, delta=1)
+        folder = os.path.join(os.path.dirname(s.session_dir), "never-made")
+        for args in ((START_V, 1, float("inf")), (START_V, float("nan"), 0), (float("inf"), 1, 0)):
+            with self.assertRaises(ValueError, msg=args):
+                rigcore.Session.create(folder, s.hw, *args)
+            self.assertFalse(os.path.exists(folder))
+
 
 if __name__ == "__main__":
     unittest.main()
