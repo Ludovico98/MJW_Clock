@@ -1,0 +1,20 @@
+{
+  "time_zone": "Europe/London",
+  "trust_system_clock": false,
+  "enable_level": "LOW",
+  "forward_level": "HIGH",
+  "fast_delay": 0.001,
+  "catchup_seconds": 5,
+  "gap_warn_steps": 200,
+  "home_margin_steps": 1000,
+  "retry_seconds": 300,
+  "sync_poll_seconds": 10,
+  "hands": {
+    "minute": {"step": 31, "dir": 40, "enable": 29, "switch": 32,
+               "steps_per_turn": 47087.1, "marks_per_turn": 1, "home_offset_steps": 0,
+               "wait_limit_minutes": 5, "release_limit_steps": 2000},
+    "hour":   {"step": 37, "dir": 33, "enable": 35, "switch": 22,
+               "steps_per_turn": 45641.8, "marks_per_turn": 12, "home_offset_steps": 0,
+               "wait_limit_minutes": 65, "release_limit_steps": 1000}
+  }
+}
