@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=MJW Clock
+Comment=MJW clock status, Re-sync and Stop/Start
+Exec=python3 /home/pi/MJW_Clock/auto_clock/panel.py
+Icon=preferences-system-time
+Terminal=false

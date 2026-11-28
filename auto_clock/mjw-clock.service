@@ -1,0 +1,17 @@
+[Unit]
+Description=MJW clock
+StartLimitIntervalSec=0
+
+[Service]
+User=pi
+Group=gpio
+WorkingDirectory=/home/pi/MJW_Clock/auto_clock
+ExecStart=/usr/bin/python3 /home/pi/MJW_Clock/auto_clock/clockd.py
+Restart=always
+RestartSec=5
+RuntimeDirectory=mjw-clock
+KillSignal=SIGTERM
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
