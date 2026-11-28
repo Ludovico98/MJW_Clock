@@ -106,6 +106,8 @@ The loop runs about once per second:
 
 **After an outage** (and at any start), the gap is usually large, so the hands cover it at the fast pace.
 
+**At start the hands never wait.** Homing always stops on the *next* mark, so after any start the hour hand can be up to an hour ahead. While the state is `moving to time`, a hand that is ahead by more than `catchup_seconds` goes the long way round at the fast pace (up to about 90 s), instead of waiting up to an hour with the wrong hour showing. Waiting only happens in `running`: for the autumn clock change and for small overshoots.
+
 ## 7. Homing, switch checks and the mark reference
 
 The service polls the switches after every step. It uses no interrupts, so there are no threads and no bounce timers. A **leading edge** is a change from HIGH to LOW while moving forward.
